@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:18
+    image: postgres:19
     restart: always
     # Development only. Loopback-only binding + default credentials are fine here because
     # nothing outside this machine should ever reach this port; do not reuse this file as-is
