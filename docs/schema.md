@@ -295,6 +295,7 @@ another user can reach, or that is training data, never cascades.
 | `review_log.card_id → cards` | **no FK** | See below. |
 | `user_fsrs_params.user_id → users` | RESTRICT | See below. |
 | `user_fsrs_params.deck_id → decks` | CASCADE | A per-deck override for a deleted deck is dead configuration; the global row (`deck_id IS NULL`) is untouched. |
+| `study_day_goals.user_id → users` | RESTRICT | See below. Earned points cannot be rebuilt from `review_log` (#336). |
 | `media_refs.deck_id → decks` | CASCADE | `media_refs` is deck-scoped by its own PK. |
 | `media_refs.sha256 → media_blobs` | RESTRICT | A referenced blob is never deletable — including by the GC sweep, which relies on this FK as its race check (see Media). |
 | `users.avatar_sha256 → media_blobs` | RESTRICT | A referenced blob is never deletable, same as `media_refs` — and `SET NULL` would let the GC sweep silently strip a user's avatar (#176). |
@@ -304,7 +305,7 @@ another user can reach, or that is training data, never cascades.
 | `card_flags.resolved_by_user_id → users` | SET NULL | Who resolved a flag is informational, not load-bearing — unlike `flagged_by_user_id`, losing it doesn't strand anything. |
 | `password_reset_tokens.user_id → users` | CASCADE | An auth artifact, not content — same reasoning as `sessions.user_id`. |
 
-**User deletion is not a supported operation in Phase 1.** No route deletes a user, and eight
+**User deletion is not a supported operation in Phase 1.** No route deletes a user, and nine
 FKs restrict on `users` so it is impossible rather than silently wrong: cascading
 `decks.owner_id`, `notes.owner_id`, or `note_types.owner_id` would evaporate a shared or
 co-authored resource for every other user holding a `deck_access` row the moment its creator
@@ -384,16 +385,23 @@ user_fsrs_params id, user_id, deck_id NULL,   -- deck_id NULL = the user's globa
                  -- UNIQUE (user_id, deck_id) with NULL treated as a value
                  -- surrogate `id` PK; the pair above is the real key
 
+study_day_goals  user_id, study_day date,   -- the user's own local study day
+                 deck_finished bool, all_decks_finished bool, extra_studied bool
+                 -- PRIMARY KEY (user_id, study_day)
+                 -- the daily star's points 3-5, recorded as earned and never unset (#336);
+                 -- points 1-2 and the streak are derived from review_log
+
 users            id, email, password_hash, display_name, timezone,
                  day_start_hour smallint DEFAULT 4, avatar_sha256 NULL,
                  color_scheme text DEFAULT 'auto', accent text DEFAULT 'azure',
-                 last_seen_version text DEFAULT '', created_at
+                 last_seen_version text DEFAULT '', weekends_off bool DEFAULT false, created_at
                  -- UNIQUE on lower(email): one account per address, any casing
                  -- password_hash is argon2id (@node-rs/argon2), never a weaker algorithm
                  -- avatar_sha256 -> media_blobs, ON DELETE RESTRICT; NULL = no avatar (#176)
                  -- color_scheme: 'auto' | 'light' | 'dark' (users_color_scheme_check); 'auto' = follow prefers-color-scheme (#268)
                  -- accent: one of Pico's stock palettes (users_accent_check): 'azure' (Pico's default) | 'blue' | 'indigo' | 'purple' | 'pink' | 'red' | 'orange' | 'green'; 'azure' renders no attribute (#267)
                  -- last_seen_version: newest release-notes version the user has seen; '' = never (#266)
+                 -- weekends_off: a missed Saturday/Sunday neither breaks the streak nor uses a save (#336)
 
 sessions         id text pk,             -- SHA-256 hex of the session token; the raw token
                                           -- lives only in the cookie, never in the database

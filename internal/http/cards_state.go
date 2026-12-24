@@ -18,7 +18,7 @@ import (
 // access flag. Called from the reviewer (review.js) via a plain POST (not htmx-fragment-typed
 // like flags.go's create route, since the client applies the result to its own in-memory queue
 // rather than swapping in server-rendered HTML) and from the deck note list's per-note control.
-func registerCardStateRoutes(mux *http.ServeMux, store db.Beginner) {
+func registerCardStateRoutes(mux *http.ServeMux, store db.Beginner, now func() time.Time) {
 	mux.Handle("POST /decks/{id}/cards/state", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
 		deckID, ok := pathUUID(r, "id")
@@ -35,6 +35,7 @@ func registerCardStateRoutes(mux *http.ServeMux, store db.Beginner) {
 			return
 		}
 
+		clock := now()
 		q := db.New(store)
 		// Authorise-and-fetch, same shape as flags.go's GetCardForFlag: confirms card_id belongs
 		// to deck_id and the caller holds can_study on it. A card missing, invisible, or
@@ -54,7 +55,7 @@ func registerCardStateRoutes(mux *http.ServeMux, store db.Beginner) {
 			params.Suspended = pgtype.Bool{Bool: false, Valid: true}
 		}
 		if r.PostForm.Has("bury") {
-			day, err := studyTomorrow(r.Context(), q, user.ID, time.Now())
+			day, err := studyTomorrow(r.Context(), q, user.ID, clock)
 			if err != nil {
 				serverError(w, r, err)
 				return
@@ -80,6 +81,10 @@ func registerCardStateRoutes(mux *http.ServeMux, store db.Beginner) {
 		if err != nil {
 			serverError(w, r, err)
 			return
+		}
+		// Setting the last card aside can leave the deck finished for the day (#336).
+		if params.Suspended.Bool || params.BuriedUntil.Valid {
+			recordStudyGoals(r.Context(), store, user.ID, clock, nil, deckID)
 		}
 		var buriedUntil any
 		if row.BuriedUntil.Valid {

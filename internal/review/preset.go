@@ -195,7 +195,8 @@ func (p deckPreset) dueLookAheadMinutes() int32 {
 
 // LeftToStudy is how many of a deck's New/Learning/Due cards are actually left to study today
 // (#137, #118): New and Due share the combined totalRemaining budget, split per priority via
-// PriorityAllocate; Learning/relearning cards are never capped by the daily-limit system (same
+// PriorityAllocate; uncappedCount is everything the daily-limit system never caps (learning and
+// relearning cards, and never-answered cards that already have a state row, #336 -- same
 // rule BuildBatch and ListDueCardsForStudy enforce -- state 1/3 rows are excluded from both the
 // new-card and review-card cap checks).
 //
@@ -205,11 +206,19 @@ func (p deckPreset) dueLookAheadMinutes() int32 {
 // that same cap itself: over a full study day every priority mode converges to serving at most
 // totalRemaining combined new+due cards (BuildBatch's effectiveLimit eventually hits 0 regardless
 // of mode), so "left to study" must never report more than that, in any mode.
-func LeftToStudy(newCount, learningCount, dueCount int64, priority Priority, newRemaining, totalRemaining int32) int64 {
+func LeftToStudy(newCount, uncappedCount, dueCount int64, priority Priority, newRemaining, totalRemaining int32) int64 {
 	newAllowance, dueAllowance := PriorityAllocate(priority, newRemaining, totalRemaining, newCount, dueCount)
 	total := int64(newAllowance) + int64(dueAllowance)
 	if total > int64(totalRemaining) {
 		total = int64(totalRemaining)
 	}
-	return total + learningCount
+	return total + uncappedCount
+}
+
+// PastDailyLimit reports whether today's answers have gone past the deck's own daily limits: more
+// introductions than new.perDay, or more new and review-state cards together than rev.perDay
+// (#336). Same two counts as NewRemaining and RevRemaining, so learning/relearning answers never
+// contribute.
+func PastDailyLimit(s DeckSettings, introducedToday, reviewedToday int64) bool {
+	return introducedToday > int64(s.NewPerDay) || introducedToday+reviewedToday > int64(s.RevPerDay)
 }

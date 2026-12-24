@@ -8,6 +8,14 @@
     <a href="/import" role="button" class="outline btn-sm">Import</a>
 </nav>
 
+{{with .Streak}}
+<section class="streak">
+    {{.Today.SVG}}
+    <p><strong>{{if .Current}}{{.Current}}-day streak{{else}}No current streak{{end}}</strong><br>
+    <small>{{if .Pending}}Answer a card today to {{if .Current}}keep it going{{else}}start one{{end}}.{{else}}Studied today.{{end}} Today's star: {{.Today.Earned}} of 5 points.</small></p>
+</section>
+{{end}}
+
 {{if .Decks}}
 <div class="table-scroll">
 <table>

@@ -8,6 +8,16 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.29] - 2026-12-24
+
+### Added
+- Daily study streak with a five-point star on the Decks and Stats pages, up to two earned saves
+  and a "Weekends off" setting ([#336](https://github.com/Jolls/deckshare/issues/336)).
+
+### Fixed
+- A card buried, suspended or flagged before its first answer is counted in New and "Left today"
+  once it is back in the queue; it was served but not counted.
+
 ## [0.3.28] - 2026-12-23
 
 ### Added

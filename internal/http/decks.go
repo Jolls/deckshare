@@ -27,6 +27,22 @@ type queueCounts struct {
 	Learning int64
 	Due      int64
 	Left     int64
+	// PastLimit is whether today's answers exceed the deck's own daily limits (#336).
+	PastLimit bool
+}
+
+// newQueueCounts turns one deck's raw queue and today's-progress counts into its queueCounts. The
+// single definition of "Left today", shared by the decks list, the deck page, the reviewer and the
+// daily-goal check (#336). UnansweredCount goes with the learning cards because the reviewer serves
+// both whatever the daily limits say (CountQueueForDeck).
+func newQueueCounts(row db.CountQueueForDeckRow, introducedToday, reviewedToday int64, s review.DeckSettings) queueCounts {
+	newRemaining := review.NewRemaining(s.NewPerDay, introducedToday)
+	totalRemaining := review.RevRemaining(s.RevPerDay, introducedToday+reviewedToday)
+	return queueCounts{
+		New: min(row.NewCount, int64(newRemaining)) + row.UnansweredCount, Learning: row.LearningCount, Due: row.DueCount,
+		Left:      review.LeftToStudy(row.NewCount, row.LearningCount+row.UnansweredCount, row.DueCount, s.Priority, newRemaining, totalRemaining),
+		PastLimit: review.PastDailyLimit(s, introducedToday, reviewedToday),
+	}
 }
 
 // deckQueueCounts is one deck's queueCounts for one user, shared by the deck page and the
@@ -62,12 +78,69 @@ func deckQueueCounts(ctx context.Context, q *db.Queries, userID, deckID pgtype.U
 	if err != nil {
 		return queueCounts{}, err
 	}
-	newRemaining := review.NewRemaining(s.NewPerDay, introducedToday)
-	totalRemaining := review.RevRemaining(s.RevPerDay, introducedToday+reviewedToday)
-	return queueCounts{
-		New: min(row.NewCount, int64(newRemaining)), Learning: row.LearningCount, Due: row.DueCount,
-		Left: review.LeftToStudy(row.NewCount, row.LearningCount, row.DueCount, s.Priority, newRemaining, totalRemaining),
-	}, nil
+	return newQueueCounts(row, introducedToday, reviewedToday, s), nil
+}
+
+// userQueueCounts is queueCounts for every deck in presets (deck id -> decks.preset), plus the total
+// left today across them. A deck the user cannot study, or with nothing queued, has no entry.
+func userQueueCounts(ctx context.Context, q *db.Queries, userID pgtype.UUID, presets map[pgtype.UUID][]byte,
+	window review.StudyDay, now time.Time) (map[pgtype.UUID]queueCounts, int64, error) {
+	settingsByDeck := make(map[pgtype.UUID]review.DeckSettings, len(presets))
+	deckIDs := make([]pgtype.UUID, 0, len(presets))
+	lookAheadMinutes := make([]int32, 0, len(presets))
+	classDays := make([]int32, 0, len(presets))
+	for id, preset := range presets {
+		s := review.Settings(preset, window.LocalDate)
+		settingsByDeck[id] = s
+		deckIDs = append(deckIDs, id)
+		lookAheadMinutes = append(lookAheadMinutes, s.LookAheadMinutes)
+		classDays = append(classDays, s.ClassDay)
+	}
+	rows, err := q.CountQueueForUser(ctx, db.CountQueueForUserParams{
+		UserID:           userID,
+		StudyDayStart:    pgtype.Timestamptz{Time: window.Start, Valid: true},
+		Now:              pgtype.Timestamptz{Time: now, Valid: true},
+		DeckIds:          deckIDs,
+		LookAheadMinutes: lookAheadMinutes,
+		CurrentClassDays: classDays,
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	introducedRows, err := q.CountNewIntroducedTodayForUser(ctx, db.CountNewIntroducedTodayForUserParams{
+		UserID:        userID,
+		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
+		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	introduced := make(map[pgtype.UUID]int64, len(introducedRows))
+	for _, row := range introducedRows {
+		introduced[row.DeckID] = row.IntroducedCount
+	}
+	reviewedRows, err := q.CountReviewedTodayForUser(ctx, db.CountReviewedTodayForUserParams{
+		UserID:        userID,
+		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
+		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	reviewed := make(map[pgtype.UUID]int64, len(reviewedRows))
+	for _, row := range reviewedRows {
+		reviewed[row.DeckID] = row.ReviewedCount
+	}
+	counts := make(map[pgtype.UUID]queueCounts, len(rows))
+	var totalLeft int64
+	for _, row := range rows {
+		c := newQueueCounts(db.CountQueueForDeckRow{
+			NewCount: row.NewCount, UnansweredCount: row.UnansweredCount, LearningCount: row.LearningCount, DueCount: row.DueCount,
+		}, introduced[row.DeckID], reviewed[row.DeckID], settingsByDeck[row.DeckID])
+		counts[row.DeckID] = c
+		totalLeft += c.Left
+	}
+	return counts, totalLeft, nil
 }
 
 func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]*template.Template, now func() time.Time) {
@@ -85,70 +158,22 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			serverError(w, r, err)
 			return
 		}
-		settingsByDeck := make(map[pgtype.UUID]review.DeckSettings, len(decks))
-		deckIDs := make([]pgtype.UUID, len(decks))
-		lookAheadMinutes := make([]int32, len(decks))
-		classDays := make([]int32, len(decks))
-		for i, d := range decks {
-			s := review.Settings(d.Preset, window.LocalDate)
-			settingsByDeck[d.ID] = s
-			deckIDs[i] = d.ID
-			lookAheadMinutes[i] = s.LookAheadMinutes
-			classDays[i] = s.ClassDay
+		presets := make(map[pgtype.UUID][]byte, len(decks))
+		for _, d := range decks {
+			presets[d.ID] = d.Preset
 		}
-		rows, err := q.CountQueueForUser(r.Context(), db.CountQueueForUserParams{
-			UserID:           user.ID,
-			StudyDayStart:    pgtype.Timestamptz{Time: window.Start, Valid: true},
-			Now:              pgtype.Timestamptz{Time: n, Valid: true},
-			DeckIds:          deckIDs,
-			LookAheadMinutes: lookAheadMinutes,
-			CurrentClassDays: classDays,
-		})
+		counts, totalLeft, err := userQueueCounts(r.Context(), q, user.ID, presets, window, n)
 		if err != nil {
 			serverError(w, r, err)
 			return
 		}
-		introducedRows, err := q.CountNewIntroducedTodayForUser(r.Context(), db.CountNewIntroducedTodayForUserParams{
-			UserID:        user.ID,
-			StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
-			StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
-		})
+		streak, err := loadStreak(r.Context(), q, user, window.LocalDate, 1)
 		if err != nil {
 			serverError(w, r, err)
 			return
-		}
-		introduced := make(map[pgtype.UUID]int64, len(introducedRows))
-		for _, row := range introducedRows {
-			introduced[row.DeckID] = row.IntroducedCount
-		}
-		reviewedRows, err := q.CountReviewedTodayForUser(r.Context(), db.CountReviewedTodayForUserParams{
-			UserID:        user.ID,
-			StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
-			StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
-		})
-		if err != nil {
-			serverError(w, r, err)
-			return
-		}
-		reviewed := make(map[pgtype.UUID]int64, len(reviewedRows))
-		for _, row := range reviewedRows {
-			reviewed[row.DeckID] = row.ReviewedCount
-		}
-		counts := make(map[pgtype.UUID]queueCounts, len(rows))
-		var totalLeft int64
-		for _, row := range rows {
-			s := settingsByDeck[row.DeckID]
-			newRemaining := review.NewRemaining(s.NewPerDay, introduced[row.DeckID])
-			totalRemaining := review.RevRemaining(s.RevPerDay, introduced[row.DeckID]+reviewed[row.DeckID])
-			left := review.LeftToStudy(row.NewCount, row.LearningCount, row.DueCount, s.Priority, newRemaining, totalRemaining)
-			counts[row.DeckID] = queueCounts{
-				New: min(row.NewCount, int64(newRemaining)), Learning: row.LearningCount, Due: row.DueCount,
-				Left: left,
-			}
-			totalLeft += left
 		}
 		render(w, pages["decks"], http.StatusOK, map[string]any{
-			"User": user, "Decks": decks, "Counts": counts, "TotalLeft": totalLeft,
+			"User": user, "Decks": decks, "Counts": counts, "TotalLeft": totalLeft, "Streak": streak,
 		})
 	})))
 
