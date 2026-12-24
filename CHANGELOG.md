@@ -8,6 +8,17 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.31] - 2026-12-24
+
+### Fixed
+- A deck's combined daily total holds for the whole session. Refills that ran before the grades
+  arrived were each given the full total again, and learning cards used it up
+  ([#337](https://github.com/Jolls/deckshare/issues/337)).
+- A card buried, suspended or flagged before its first answer follows the new-card limit, order and
+  release gate once it is back in the queue. The instructor dashboard counts it as New rather than
+  Seen, and Recall on the dashboard and Stats page leaves it out
+  ([#338](https://github.com/Jolls/deckshare/issues/338)).
+
 ## [0.3.29] - 2026-12-24
 
 ### Added

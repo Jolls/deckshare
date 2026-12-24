@@ -33,20 +33,19 @@ type queueCounts struct {
 
 // newQueueCounts turns one deck's raw queue and today's-progress counts into its queueCounts. The
 // single definition of "Left today", shared by the decks list, the deck page, the reviewer and the
-// daily-goal check (#336). UnansweredCount goes with the learning cards because the reviewer serves
-// both whatever the daily limits say (CountQueueForDeck).
+// daily-goal check (#336).
 func newQueueCounts(row db.CountQueueForDeckRow, introducedToday, reviewedToday int64, s review.DeckSettings) queueCounts {
 	newRemaining := review.NewRemaining(s.NewPerDay, introducedToday)
-	totalRemaining := review.RevRemaining(s.RevPerDay, introducedToday+reviewedToday)
+	newAllowance, dueAllowance, _ := review.FetchAllowances(s, review.DayShares{}, introducedToday, reviewedToday, row.NewCount, row.DueCount)
 	return queueCounts{
-		New: min(row.NewCount, int64(newRemaining)) + row.UnansweredCount, Learning: row.LearningCount, Due: row.DueCount,
-		Left:      review.LeftToStudy(row.NewCount, row.LearningCount+row.UnansweredCount, row.DueCount, s.Priority, newRemaining, totalRemaining),
+		New: min(row.NewCount, int64(newRemaining)), Learning: row.LearningCount, Due: row.DueCount,
+		Left:      int64(newAllowance) + int64(dueAllowance) + row.LearningCount,
 		PastLimit: review.PastDailyLimit(s, introducedToday, reviewedToday),
 	}
 }
 
 // deckQueueCounts is one deck's queueCounts for one user, shared by the deck page and the
-// reviewer's progress bar (#331) so the two can never disagree on what is left today.
+// daily-goal check (#336). The reviewer gets the same Left from review.Batch.
 func deckQueueCounts(ctx context.Context, q *db.Queries, userID, deckID pgtype.UUID,
 	s review.DeckSettings, window review.StudyDay, now time.Time) (queueCounts, error) {
 	row, err := q.CountQueueForDeck(ctx, db.CountQueueForDeckParams{
@@ -135,7 +134,7 @@ func userQueueCounts(ctx context.Context, q *db.Queries, userID pgtype.UUID, pre
 	var totalLeft int64
 	for _, row := range rows {
 		c := newQueueCounts(db.CountQueueForDeckRow{
-			NewCount: row.NewCount, UnansweredCount: row.UnansweredCount, LearningCount: row.LearningCount, DueCount: row.DueCount,
+			NewCount: row.NewCount, LearningCount: row.LearningCount, DueCount: row.DueCount,
 		}, introduced[row.DeckID], reviewed[row.DeckID], settingsByDeck[row.DeckID])
 		counts[row.DeckID] = c
 		totalLeft += c.Left

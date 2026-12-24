@@ -13,3 +13,17 @@ type Beginner interface {
 	DBTX
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
+
+// ReadSnapshot runs fn with every query in it seeing the same moment of the database, so a write
+// that commits halfway through cannot leave the results disagreeing with each other. A store that
+// is already a transaction (handler tests) is used as it is.
+func ReadSnapshot(ctx context.Context, store Beginner, fn func(DBTX) error) error {
+	pool, ok := store.(interface {
+		BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+	})
+	if !ok {
+		return fn(store)
+	}
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
+		func(tx pgx.Tx) error { return fn(tx) })
+}

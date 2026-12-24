@@ -76,7 +76,7 @@ var ErrMalformedCursor = errors.New("review: malformed cursor")
 // Mixed mode (priority = "mixed"): Mixed is true and the position is the pair of independent
 // sub-cursors over ListReviewCardsForStudy (RevAtStart/RevKey/RevCardID -- no group bit, this
 // query only ever serves one group) and ListNewCardsForStudy (NewAtStart/NewKey/NewCardID,
-// ordered by (import_due_position, id), #82).
+// ordered by (import_due_position, id), #82), plus the Shares the session's first fetch settled on.
 type Cursor struct {
 	AtStart  bool
 	GroupBit int32
@@ -90,6 +90,7 @@ type Cursor struct {
 	NewAtStart bool
 	NewKey     float64
 	NewCardID  pgtype.UUID
+	Shares     DayShares
 }
 
 // EncodeCursor renders c as an opaque string safe to round-trip through a URL query parameter.
@@ -100,7 +101,8 @@ func EncodeCursor(c Cursor) string {
 	}
 	var raw string
 	if c.Mixed {
-		raw = "m:" + encodeSubCursor(c.RevAtStart, c.RevKey, c.RevCardID) + "|" + encodeSubCursor(c.NewAtStart, c.NewKey, c.NewCardID)
+		raw = "m:" + encodeSubCursor(c.RevAtStart, c.RevKey, c.RevCardID) + "|" + encodeSubCursor(c.NewAtStart, c.NewKey, c.NewCardID) +
+			fmt.Sprintf("|%d,%d", c.Shares.New, c.Shares.Due)
 	} else {
 		raw = strconv.Itoa(int(c.GroupBit)) + ":" + strconv.FormatUint(math.Float64bits(c.Key), 10) + ":" + c.CardID.String()
 	}
@@ -134,6 +136,15 @@ func DecodeCursor(s string) (Cursor, error) {
 		if !ok {
 			return Cursor{}, fmt.Errorf("%w: missing mixed-cursor separator", ErrMalformedCursor)
 		}
+		// No shares is a cursor from a page opened before they existed: a fresh split, not an error.
+		newPart, sharesPart, hasShares := strings.Cut(newPart, "|")
+		var shares DayShares
+		if hasShares {
+			var err error
+			if shares, err = decodeShares(sharesPart); err != nil {
+				return Cursor{}, err
+			}
+		}
 		revAtStart, revKey, revID, err := decodeSubCursor(revPart)
 		if err != nil {
 			return Cursor{}, err
@@ -146,6 +157,7 @@ func DecodeCursor(s string) (Cursor, error) {
 			Mixed:      true,
 			RevAtStart: revAtStart, RevKey: revKey, RevCardID: revID,
 			NewAtStart: newAtStart, NewKey: newKey, NewCardID: newID,
+			Shares: shares,
 		}, nil
 	}
 
@@ -162,6 +174,19 @@ func DecodeCursor(s string) (Cursor, error) {
 		return Cursor{}, err
 	}
 	return Cursor{GroupBit: int32(groupBit), Key: key, CardID: id}, nil
+}
+
+func decodeShares(s string) (DayShares, error) {
+	newPart, duePart, _ := strings.Cut(s, ",")
+	newShare, err := strconv.ParseInt(newPart, 10, 32)
+	if err != nil {
+		return DayShares{}, fmt.Errorf("%w: %v", ErrMalformedCursor, err)
+	}
+	dueShare, err := strconv.ParseInt(duePart, 10, 32)
+	if err != nil {
+		return DayShares{}, fmt.Errorf("%w: %v", ErrMalformedCursor, err)
+	}
+	return DayShares{New: int32(newShare), Due: int32(dueShare)}, nil
 }
 
 // decodeSubCursor parses a (key, card_id) sub-cursor payload ("-" for a fresh one), shared by the
