@@ -172,7 +172,7 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			return
 		}
 		render(w, pages["decks"], http.StatusOK, map[string]any{
-			"User": user, "Decks": decks, "Counts": counts, "TotalLeft": totalLeft, "Streak": streak,
+			"User": user, "Rows": deckTree(decks), "Counts": counts, "TotalLeft": totalLeft, "Streak": streak,
 		})
 	})))
 

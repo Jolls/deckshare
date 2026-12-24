@@ -212,7 +212,7 @@ SELECT d.id, d.owner_id, d.name, d.description, d.preset, d.created_at, d.modifi
        (SELECT count(*) FROM deck_access da2 WHERE da2.deck_id = d.id) > 1 AS is_shared
 FROM decks d
 JOIN deck_access da ON da.deck_id = d.id AND da.user_id = $1 AND da.can_view
-ORDER BY d.name
+ORDER BY split_part(d.name, '::', 1), d.owner_id, string_to_array(d.name, '::')
 `
 
 type ListDecksForUserRow struct {
@@ -232,6 +232,8 @@ type ListDecksForUserRow struct {
 
 // #190: is_shared drives the shared-vs-private icon on /decks/ -- a deck is shared once more
 // than one user has a deck_access row on it (the owner's own row is auto-inserted on create).
+// Ordered for deckTree (#230): names compare part by part, so Parent::Child follows Parent rather than
+// "Parent 2", and one owner's decks stay together.
 func (q *Queries) ListDecksForUser(ctx context.Context, userID pgtype.UUID) ([]ListDecksForUserRow, error) {
 	rows, err := q.db.Query(ctx, listDecksForUser, userID)
 	if err != nil {

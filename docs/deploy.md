@@ -42,8 +42,9 @@ the proxy's address range.
 
 ## 5. Upgrade
 
-Bump `DECKSHARE_VERSION`, then `docker compose pull && docker compose up -d`. Migrations are
-forward-only: to go back to an older image you restore a backup.
+Take a [backup](#6-back-up-and-restore), bump `DECKSHARE_VERSION`, then
+`docker compose pull && docker compose up -d`. Migrations are forward-only: to go back to an older
+image you [restore the backup](#go-back-to-an-older-version) you took before upgrading.
 
 ### Moving from Postgres 18 to 19
 
@@ -79,14 +80,66 @@ To go back, run `docker compose down`, return to `postgres:18`, and move `docker
 `docker` the same way. Anything saved since the switch is lost. Once you are happy with 19, the old
 directory can be deleted.
 
-## 6. Back up
+## 6. Back up and restore
 
-State lives in two volumes: `pgdata` (Postgres) and `media` (uploaded and imported media).
-Back up both. For a logical database backup:
+A backup has two halves: the database, and the `media` volume holding uploaded and imported images
+and sound. Neither is any use alone, and review history can't be recreated, so take both together.
+
+### Back up
+
+Stop the app first. While it runs, an hourly cleanup deletes media that nothing uses any more, so a
+file can vanish between the two steps and leave the database pointing at a missing image. Run these
+in the directory that holds `compose.yaml`:
 
 ```
-docker compose exec db pg_dump -U deckshare deckshare > deckshare.sql
+docker compose stop app
+docker compose exec -T db pg_dump -U deckshare deckshare > deckshare.sql
+docker run --rm --volumes-from "$(docker compose ps -aq app)" postgres:19 tar -C /var/lib/deckshare -czf - media > media.tar.gz
+docker compose start app
 ```
+
+Check both files before relying on them:
+
+```
+tail -n 5 deckshare.sql   # must include "PostgreSQL database dump complete"
+tar -tzf media.tar.gz > /dev/null && echo ok
+```
+
+Keep the two files together, off this server, with a copy of `.env` and `compose.yaml`. All of them
+are sensitive: the dump holds every user's data and `.env` holds the database password.
+
+### Restore
+
+This is for an empty install: a new server, or one whose volumes are gone. Put `.env`,
+`compose.yaml` and the two backup files in one directory. `DECKSHARE_VERSION` must be the version the
+backup came from, or a newer one.
+
+Restore both halves before starting the app. Once the app has been up for an hour, its cleanup
+deletes any media file older than 24 hours that the database doesn't know about, which is every
+restored file if the database isn't back yet.
+
+```
+docker compose pull
+docker compose create
+docker compose up -d --wait db
+docker compose exec -T db psql -U deckshare -v ON_ERROR_STOP=1 --single-transaction deckshare < deckshare.sql
+docker run --rm -i --volumes-from "$(docker compose ps -aq app)" postgres:19 tar -C /var/lib/deckshare -xzf - < media.tar.gz
+docker compose up -d
+```
+
+If the `psql` step reports that something already exists, this database isn't empty. Nothing was
+changed, because the restore runs as a single transaction. Check which data you want to keep before
+going on.
+
+### Go back to an older version
+
+This replaces everything with the backup you took before upgrading, so anything saved since is lost.
+Back up the current state first, under different file names, if you may want it. Then:
+
+1. Check that both files of the older backup pass the checks above.
+2. Run `docker compose down -v`. This deletes the `pgdata` and `media` volumes.
+3. Set `DECKSHARE_VERSION` in `.env` to the version the backup came from.
+4. Follow [Restore](#restore).
 
 ## Maintainers
 

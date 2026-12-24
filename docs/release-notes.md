@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.31] - 2026-12-24
+## [0.3.32] - 2026-12-24
 
 ### New features
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
@@ -20,6 +20,12 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Stats page: Your recall, pass rate, reviews and cards due, with charts.
 - Upcoming reviews: The Stats page now shows how many cards are due each day for the next 30 days,
   and how many of your cards are new, being learned, in review or suspended.
+- Typed answers: Cards that ask you to type the answer now show which characters you got right, wrong
+  or missed. Press Enter to check your answer.
+- Edit while studying: If you can edit a deck, Edit note (or the E key) opens the card's note in a new
+  tab, and your study session stays where it was.
+- Keyboard shortcuts: The study page now lists them under the card.
+- Nested decks: Decks with names like Spanish::Verbs now appear indented under their parent deck.
 - Note preview: Editing a note now shows its preview, images included, as soon as the page opens.
 - Release notes: This page, and a bar that appears after an update.
 - Password reset links: An admin can generate a one-time link if you forget your password.

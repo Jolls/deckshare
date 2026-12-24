@@ -176,6 +176,7 @@
     stage.dataset.cardId = card.cardId;
     resetFlagControl(stage, card.cardId);
     resetFlagCycle(stage);
+    updateEditNote(stage, card);
     var revealBtn = stage.querySelector('[data-reveal]');
     if (revealBtn) revealBtn.textContent = 'Show Answer';
     var ratingButtons = stage.querySelector('.rating-buttons');
@@ -187,6 +188,8 @@
     var stageA = stage.querySelector('.card-answer');
     if (stageQ && q) stageQ.innerHTML = q.innerHTML;
     if (stageA && a) { stageA.innerHTML = a.innerHTML; stageA.hidden = true; }
+    var typeBox = typeAnswerBox(stage);
+    if (typeBox) typeBox.focus({ preventScroll: true });
 
     updateIntervalLabels(card);
     maybeRequestRefill();
@@ -205,6 +208,18 @@
     if (comment) comment.value = '';
     var status = stage.querySelector('[data-flag-status]');
     if (status) status.textContent = '';
+  }
+
+  // Points the Edit note link at the card now on screen, and hides it on a note the user can't edit
+  // (#229). It opens a new tab, so the session here carries on; the card on screen keeps its old
+  // text until it is next loaded.
+  function updateEditNote(stage, card) {
+    var link = stage.querySelector('[data-edit-note]');
+    if (!link) return;
+    var noteId = card.el.dataset.editNoteId;
+    link.href = '/notes/' + noteId + '/edit';
+    link.parentElement.hidden = !noteId;
+    stage.querySelector('[data-edit-shortcut]').hidden = !noteId;
   }
 
   // Guards against a stale flag confirmation (#207): the flag POST is fully decoupled from
@@ -276,6 +291,7 @@
   function reveal() {
     var stage = document.getElementById('review-stage');
     if (!stage || stage.dataset.revealed === 'true') return;
+    showTypedAnswer(stage);
     var a = stage.querySelector('.card-answer');
     if (a) a.hidden = false;
     stage.dataset.revealed = 'true';
@@ -298,6 +314,123 @@
     if (revealBtn) revealBtn.textContent = 'Show Answer';
     var ratingButtons = stage.querySelector('.rating-buttons');
     if (ratingButtons) ratingButtons.hidden = true;
+  }
+
+  // -- Typed answers ({{type:Field}}, #226) --------------------------------
+
+  // Cosmetic only: what was typed is compared here and then forgotten. It never sets a rating and
+  // never goes into a grade event (§2.7).
+
+  function typeAnswerBox(stage) {
+    return stage.querySelector('.card-question input.type-answer');
+  }
+
+  // Fills the answer side's slot with the comparison, or with the plain expected answer when nothing
+  // was typed. Everything goes in as textContent: both strings are untrusted.
+  function showTypedAnswer(stage) {
+    var box = typeAnswerBox(stage);
+    if (!box) return;
+    box.blur(); // so 1-4 grade instead of typing into the box
+    var slot = stage.querySelector('.card-answer .type-answer-expected');
+    if (!slot) return;
+
+    var typed = normaliseAnswer(box.value);
+    var expected = normaliseAnswer(box.dataset.expected);
+    if (typed === '') {
+      slot.textContent = box.dataset.expected;
+      return;
+    }
+    // code#typeans and the type* classes are the names Anki's manual gives deck authors to style.
+    var result = document.createElement('code');
+    result.id = 'typeans';
+    if (typed === expected) {
+      result.append(answerLine('Correct', [{ text: typed, cls: 'typeGood' }]));
+    } else {
+      var diff = diffChars(Array.from(typed), Array.from(expected));
+      result.append(
+        answerLine('You typed', answerRuns(typed, diff.typed, 'typeBad')),
+        answerLine('Correct answer', answerRuns(expected, diff.expected, 'typeMissed'))
+      );
+    }
+    slot.replaceChildren(result);
+  }
+
+  // Case and accents count, as in Anki by default; how an accent is encoded, and spacing, don't.
+  function normaliseAnswer(s) {
+    return s.normalize('NFC').replace(/\s+/g, ' ').trim();
+  }
+
+  function answerLine(label, runs) {
+    var line = document.createElement('span');
+    line.className = 'type-answer-line';
+    var name = document.createElement('small');
+    name.textContent = label;
+    line.append(name);
+    runs.forEach(function (run) {
+      var span = document.createElement('span');
+      span.className = run.cls;
+      span.textContent = run.text;
+      line.append(span);
+    });
+    return line;
+  }
+
+  // Groups consecutive characters with the same mark, so each run is one element.
+  function answerRuns(text, matched, otherCls) {
+    var runs = [];
+    Array.from(text).forEach(function (ch, i) {
+      var cls = matched[i] ? 'typeGood' : otherCls;
+      var last = runs[runs.length - 1];
+      if (last && last.cls === cls) last.text += ch;
+      else runs.push({ text: ch, cls: cls });
+    });
+    return runs;
+  }
+
+  var MAX_DIFF_CELLS = 250000;
+
+  // Marks the characters of a and b that belong to their longest common subsequence. The shared
+  // start and end are matched first. If what is left is still too big for the table, it stays
+  // marked as different rather than stalling the page on a very long field.
+  function diffChars(a, b) {
+    var inA = new Array(a.length).fill(false);
+    var inB = new Array(b.length).fill(false);
+    var start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) {
+      inA[start] = inB[start] = true;
+      start++;
+    }
+    var endA = a.length;
+    var endB = b.length;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+      endA--;
+      endB--;
+      inA[endA] = inB[endB] = true;
+    }
+
+    var rows = endA - start;
+    var cols = endB - start;
+    if (rows * cols <= MAX_DIFF_CELLS) {
+      // len[i][j]: length of the longest common subsequence of a[start+i..endA) and b[start+j..endB).
+      var len = [];
+      for (var i = rows; i >= 0; i--) {
+        len[i] = new Array(cols + 1).fill(0);
+        for (var j = cols - 1; i < rows && j >= 0; j--) {
+          len[i][j] = a[start + i] === b[start + j]
+            ? len[i + 1][j + 1] + 1
+            : Math.max(len[i + 1][j], len[i][j + 1]);
+        }
+      }
+      for (var x = 0, y = 0; x < rows && y < cols;) {
+        if (a[start + x] === b[start + y]) {
+          inA[start + x] = inB[start + y] = true;
+          x++;
+          y++;
+        } else if (len[x + 1][y] >= len[x][y + 1]) x++;
+        else y++;
+      }
+    }
+    return { typed: inA, expected: inB };
   }
 
   function onStageClick(evt) {
@@ -397,7 +530,21 @@
   }
 
   function onKeydown(evt) {
-    var tag = evt.target && evt.target.tagName;
+    var typeBox = evt.target.matches('#review-stage input.type-answer') ? evt.target : null;
+    // Grading moves the focus to the next card's answer box (#226). A key that repeats into an empty
+    // box was pressed before that, so it must not type there or reveal the card.
+    if (typeBox && evt.repeat && typeBox.value === '' && (evt.key === 'Enter' || evt.key.length === 1)) {
+      evt.preventDefault();
+      return;
+    }
+    // An Enter that confirms an IME conversion isn't the answer. Safari can send it after the
+    // composition has ended, recognisable only by keyCode 229.
+    if (typeBox && evt.key === 'Enter' && !evt.isComposing && evt.keyCode !== 229) {
+      evt.preventDefault();
+      reveal();
+      return;
+    }
+    var tag = evt.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (state.current === null) return;
     var stage = document.getElementById('review-stage');
@@ -407,6 +554,14 @@
       evt.preventDefault();
       if (stage.dataset.revealed === 'true') hide();
       else reveal();
+      return;
+    }
+    if (evt.key.toLowerCase() === 'e' && !evt.ctrlKey && !evt.metaKey && !evt.altKey && !evt.repeat) {
+      var editLink = stage.querySelector('[data-edit-note]');
+      if (editLink && !editLink.parentElement.hidden) {
+        evt.preventDefault();
+        editLink.click();
+      }
       return;
     }
     var digit = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4 }[evt.code];

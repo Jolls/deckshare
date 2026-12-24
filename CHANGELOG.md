@@ -8,6 +8,20 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.32] - 2026-12-24
+
+### Added
+- `{{type:Field}}` cards compare the typed answer with the expected one on reveal, and Enter in the
+  answer box reveals it ([#226](https://github.com/Jolls/deckshare/issues/226)).
+- The reviewer and Study All have an Edit note link and an `E` shortcut that open the card's note in a
+  new tab, and a line listing the keyboard shortcuts ([#229](https://github.com/Jolls/deckshare/issues/229)).
+- `docs/deploy.md` covers backing up and restoring the database and media together
+  ([#235](https://github.com/Jolls/deckshare/issues/235)).
+
+### Changed
+- The decks list shows `Parent::Child` decks as an indented tree
+  ([#230](https://github.com/Jolls/deckshare/issues/230)).
+
 ## [0.3.31] - 2026-12-24
 
 ### Fixed

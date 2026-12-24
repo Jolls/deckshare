@@ -13,6 +13,14 @@
     gap: 0.5rem;
 }
 
+/* Decks list: a Parent::Child deck sits indented under its parent (#230), up to a depth that still
+   leaves room for the name on a phone. Flex keeps the icon beside a name that wraps. */
+.deck-name {
+    display: flex;
+    gap: 0.25rem;
+    padding-left: calc(min(var(--depth), 6) * 1.25rem);
+}
+
 /* Review rating buttons: two per row on narrow screens, four across once there's room. */
 .rating-buttons {
     display: grid;
@@ -48,6 +56,49 @@
     margin-top: 1rem;
     padding-top: 1rem;
     border-top: 1px solid var(--pico-muted-border-color, #ccc);
+}
+
+/* Keyboard hints under the card (#229): no use on a device with only a touchscreen. */
+.shortcuts {
+    color: var(--pico-muted-color);
+}
+
+@media (hover: none) and (pointer: coarse) {
+    .shortcuts {
+        display: none;
+    }
+}
+
+/* Typed-answer comparison ({{type:Field}}, #226), built by review.js. Zero specificity, so a note
+   type's own .typeGood/.typeBad/.typeMissed rules win. Wrong and missed characters are also struck
+   through or underlined, so the marking doesn't rely on colour. */
+.type-answer-line {
+    display: block;
+}
+
+.type-answer-line > small {
+    display: block;
+    font-family: var(--pico-font-family-sans-serif);
+}
+
+:where(code#typeans) {
+    display: inline-block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+:where(.typeGood) {
+    color: var(--pico-ins-color);
+}
+
+:where(.typeBad) {
+    color: var(--pico-del-color);
+    text-decoration: line-through;
+}
+
+:where(.typeMissed) {
+    color: var(--pico-del-color);
+    text-decoration: underline;
 }
 
 /* Fires whenever the answer's [hidden] attribute is removed -- a browser starts an element's

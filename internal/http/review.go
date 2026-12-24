@@ -68,7 +68,11 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 			serverError(w, r, err)
 			return
 		}
-		batchView := toBatchView(batch)
+		batchView, err := toBatchView(r.Context(), q, user.ID, batch)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
 		batchView.Left = batch.Left
 		calendar := review.ParseCalendar(deck.Preset)
 		unlock, err := nextUnlock(r.Context(), q, user.ID, deckID, calendar, window.LocalDate)
@@ -126,10 +130,15 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 			css = append(css, deckCSS...)
 		}
 		shuffleCards(cards)
+		batchView, err := toBatchView(r.Context(), q, user.ID, review.Batch{Cards: cards, Exhausted: true})
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
 
 		render(w, pages["study"], http.StatusOK, map[string]any{
 			"User": user, "CSS": css,
-			"Batch":     toBatchView(review.Batch{Cards: cards, Exhausted: true}),
+			"Batch":     batchView,
 			"BodyClass": "hide-account-bar",
 		})
 	})))
@@ -171,7 +180,11 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 			serverError(w, r, err)
 			return
 		}
-		view := toBatchView(batch)
+		view, err := toBatchView(r.Context(), q, user.ID, batch)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
 		// "Keep studying" restarts the cursor, so this is the fetch that opens an extra round: size
 		// the whole round for the progress bar (#331).
 		if extraRounds > 0 && cur.AtStart {
@@ -444,15 +457,16 @@ func toPreviewView(p fsrs.Preview) previewView {
 }
 
 type cardView struct {
-	CardID   string
-	DeckID   string
-	Unseen   bool
-	Question template.HTML
-	Answer   template.HTML
-	Again    branchView
-	Hard     branchView
-	Good     branchView
-	Easy     branchView
+	CardID     string
+	DeckID     string
+	Unseen     bool
+	EditNoteID string // the card's note, if the user may edit it; "" hides the Edit note link (#229)
+	Question   template.HTML
+	Answer     template.HTML
+	Again      branchView
+	Hard       branchView
+	Good       branchView
+	Easy       branchView
 }
 
 func toCardView(c review.Card) cardView {
@@ -476,12 +490,25 @@ type batchView struct {
 	Left      int64 // cards left in the round this batch opens (#331); 0 on any other batch
 }
 
-func toBatchView(b review.Batch) batchView {
+func toBatchView(ctx context.Context, q *db.Queries, userID pgtype.UUID, b review.Batch) (batchView, error) {
+	ids := make([]pgtype.UUID, len(b.Cards))
+	for i, c := range b.Cards {
+		ids[i] = c.CardID
+	}
+	editable, err := q.ListEditableNotesForCards(ctx, db.ListEditableNotesForCardsParams{UserID: userID, CardIds: ids})
+	if err != nil {
+		return batchView{}, err
+	}
+	noteIDs := make(map[pgtype.UUID]string, len(editable))
+	for _, e := range editable {
+		noteIDs[e.CardID] = e.NoteID.String()
+	}
 	cards := make([]cardView, len(b.Cards))
 	for i, c := range b.Cards {
 		cards[i] = toCardView(c)
+		cards[i].EditNoteID = noteIDs[c.CardID]
 	}
-	return batchView{Cards: cards, Cursor: b.Cursor, Exhausted: b.Exhausted}
+	return batchView{Cards: cards, Cursor: b.Cursor, Exhausted: b.Exhausted}, nil
 }
 
 type resultView struct {
