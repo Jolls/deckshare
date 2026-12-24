@@ -7,11 +7,13 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.25] - 2026-12-23
+## [0.3.27] - 2026-12-23
 
 ### New features
 - Colour scheme and accent: Light, Dark or Auto, plus eight accent colours, under Appearance in
   Settings. Cards follow the scheme too.
+- Study progress bar: See how far through today's cards you are, in a single deck or in Study All.
+- Report a problem in Study All: Tell a deck's editors about a bad card without leaving Study All.
 - Stats page: Your recall, pass rate, reviews and cards due, with charts.
 - Note preview: Editing a note now shows its preview, images included, as soon as the page opens.
 - Release notes: This page, and a bar that appears after an update.
@@ -20,6 +22,7 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Closed instances: Sign-ups can be turned off.
 
 ### Bug fixes
+- Keep studying: Pressing it right after your last card no longer leaves you with a blank page.
 - SVG images: Decks that use `.svg` images, such as flag decks, now display them instead of a
   broken image, with no need to clear your browser's cache.
 - Image names: Images with spaces or accented characters in their file names now display.

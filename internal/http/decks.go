@@ -29,6 +29,47 @@ type queueCounts struct {
 	Left     int64
 }
 
+// deckQueueCounts is one deck's queueCounts for one user, shared by the deck page and the
+// reviewer's progress bar (#331) so the two can never disagree on what is left today.
+func deckQueueCounts(ctx context.Context, q *db.Queries, userID, deckID pgtype.UUID,
+	s review.DeckSettings, window review.StudyDay, now time.Time) (queueCounts, error) {
+	row, err := q.CountQueueForDeck(ctx, db.CountQueueForDeckParams{
+		UserID:           userID,
+		DeckID:           deckID,
+		StudyDayStart:    pgtype.Timestamptz{Time: window.Start, Valid: true},
+		Now:              pgtype.Timestamptz{Time: now, Valid: true},
+		LookAheadMinutes: s.LookAheadMinutes,
+		CurrentClassDay:  s.ClassDay,
+	})
+	if err != nil {
+		return queueCounts{}, err
+	}
+	introducedToday, err := q.CountNewIntroducedToday(ctx, db.CountNewIntroducedTodayParams{
+		UserID:        userID,
+		DeckID:        deckID,
+		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
+		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
+	})
+	if err != nil {
+		return queueCounts{}, err
+	}
+	reviewedToday, err := q.CountReviewedToday(ctx, db.CountReviewedTodayParams{
+		UserID:        userID,
+		DeckID:        deckID,
+		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
+		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
+	})
+	if err != nil {
+		return queueCounts{}, err
+	}
+	newRemaining := review.NewRemaining(s.NewPerDay, introducedToday)
+	totalRemaining := review.RevRemaining(s.RevPerDay, introducedToday+reviewedToday)
+	return queueCounts{
+		New: min(row.NewCount, int64(newRemaining)), Learning: row.LearningCount, Due: row.DueCount,
+		Left: review.LeftToStudy(row.NewCount, row.LearningCount, row.DueCount, s.Priority, newRemaining, totalRemaining),
+	}, nil
+}
+
 func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]*template.Template, now func() time.Time) {
 	mux.Handle("GET /decks", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
@@ -206,44 +247,15 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			serverError(w, r, err)
 			return
 		}
-		// Resolved once and reused by the queue count, the calendar view, and the template: the
-		// same walk over the same calendar three times would otherwise be three chances to drift.
+		// Resolved once and reused by the calendar view and the template: the same walk over the
+		// same calendar twice would otherwise be two chances to drift.
 		calendar := review.ParseCalendar(deck.Preset)
 		classDay := calendar.CurrentClassDay(window.LocalDate)
-		queueRow, err := q.CountQueueForDeck(r.Context(), db.CountQueueForDeckParams{
-			UserID:           user.ID,
-			DeckID:           deckID,
-			StudyDayStart:    pgtype.Timestamptz{Time: window.Start, Valid: true},
-			Now:              pgtype.Timestamptz{Time: n, Valid: true},
-			LookAheadMinutes: review.DueLookAheadMinutes(deck.Preset),
-			CurrentClassDay:  calendar.Gate(classDay),
-		})
+		queue, err := deckQueueCounts(r.Context(), q, user.ID, deckID, review.Settings(deck.Preset, window.LocalDate), window, n)
 		if err != nil {
 			serverError(w, r, err)
 			return
 		}
-		introducedToday, err := q.CountNewIntroducedToday(r.Context(), db.CountNewIntroducedTodayParams{
-			UserID:        user.ID,
-			DeckID:        deckID,
-			StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
-			StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
-		})
-		if err != nil {
-			serverError(w, r, err)
-			return
-		}
-		reviewedToday, err := q.CountReviewedToday(r.Context(), db.CountReviewedTodayParams{
-			UserID:        user.ID,
-			DeckID:        deckID,
-			StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
-			StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
-		})
-		if err != nil {
-			serverError(w, r, err)
-			return
-		}
-		newRemaining := review.NewRemaining(review.NewPerDay(deck.Preset), introducedToday)
-		totalRemaining := review.RevRemaining(review.RevPerDay(deck.Preset), introducedToday+reviewedToday)
 		// The disclosure line (#87 §0.4): how many other users can see this viewer's progress on
 		// this deck. Not gated on deck.CanViewProgress -- it is about who can see the *viewer's*
 		// progress, not whether the viewer themselves holds the flag.
@@ -279,10 +291,7 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			"DesiredRetention":     params.DesiredRetention(),
 			"OtherProgressViewers": otherProgressViewers,
 			"OpenFlags":            openFlags,
-			"Queue": queueCounts{
-				New: min(queueRow.NewCount, int64(newRemaining)), Learning: queueRow.LearningCount, Due: queueRow.DueCount,
-				Left: review.LeftToStudy(queueRow.NewCount, queueRow.LearningCount, queueRow.DueCount, review.ParsePriority(deck.Preset), newRemaining, totalRemaining),
-			},
+			"Queue":                queue,
 		})
 	})))
 

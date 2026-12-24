@@ -50,7 +50,7 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 		}
 
 		clock := now()
-		// The window is resolved here rather than inside buildStudyBatch because the next-unlock
+		// The window is resolved here rather than inside buildStudyBatchInWindow because the next-unlock
 		// line (#243) needs the same study day the gate resolved against -- resolving it twice
 		// would let the batch and the line it explains disagree across a midnight boundary.
 		window, err := studyDayWindow(r.Context(), q, user.ID, clock)
@@ -63,11 +63,18 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 			serverError(w, r, err)
 			return
 		}
+		queue, err := deckQueueCounts(r.Context(), q, user.ID, deckID, review.Settings(deck.Preset, window.LocalDate), window, clock)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
 		css, err := noteTypeCSS(r.Context(), q, user.ID, deckID, nil)
 		if err != nil {
 			serverError(w, r, err)
 			return
 		}
+		batchView := toBatchView(batch)
+		batchView.Left = queue.Left
 		calendar := review.ParseCalendar(deck.Preset)
 		unlock, err := nextUnlock(r.Context(), q, user.ID, deckID, calendar, window.LocalDate)
 		if err != nil {
@@ -76,7 +83,7 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 		}
 
 		render(w, pages["review"], http.StatusOK, map[string]any{
-			"User": user, "Deck": deck, "CSS": css, "Batch": toBatchView(batch),
+			"User": user, "Deck": deck, "CSS": css, "Batch": batchView,
 			"NextUnlock": unlock,
 			"BodyClass":  "hide-account-bar",
 		})
@@ -160,12 +167,31 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 			return
 		}
 		clock := now()
-		batch, err := buildStudyBatch(r.Context(), store, user.ID, deck, cur, refillBatchSize, clock, extraRounds)
+		window, err := studyDayWindow(r.Context(), q, user.ID, clock)
 		if err != nil {
 			serverError(w, r, err)
 			return
 		}
-		renderFragment(w, fragments["review_cards"], http.StatusOK, "review_cards", toBatchView(batch))
+		batch, err := buildStudyBatchInWindow(r.Context(), store, user.ID, deck, window, cur, refillBatchSize, clock, extraRounds)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		view := toBatchView(batch)
+		// "Keep studying" restarts the cursor, so this is the fetch that opens an extra round: size
+		// the whole round for the progress bar (#331), with the allowances scaled as BuildBatch does.
+		if extraRounds > 0 && cur.AtStart {
+			s := review.Settings(deck.Preset, window.LocalDate)
+			s.NewPerDay += extraRounds * s.NewPerDay
+			s.RevPerDay += extraRounds * s.RevPerDay
+			queue, err := deckQueueCounts(r.Context(), q, user.ID, deckID, s, window, clock)
+			if err != nil {
+				serverError(w, r, err)
+				return
+			}
+			view.Left = queue.Left
+		}
+		renderFragment(w, fragments["review_cards"], http.StatusOK, "review_cards", view)
 	}))
 
 	mux.Handle("POST /api/reviews/batch", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -234,22 +260,11 @@ func parseExtraRounds(raw string) int32 {
 	return int32(n)
 }
 
-// buildStudyBatch resolves the study-day window and the caller's effective FSRS params for deck,
-// then builds one batch from it -- the shared tail of GET /decks/{id}/review and
-// GET /api/reviews/next, so the two can never fetch a batch under different settings.
-func buildStudyBatch(ctx context.Context, store db.DBTX, userID pgtype.UUID, deck db.Deck,
-	cur review.Cursor, limit int32, clock time.Time, extraRounds int32) (review.Batch, error) {
-	window, err := studyDayWindow(ctx, db.New(store), userID, clock)
-	if err != nil {
-		return review.Batch{}, err
-	}
-	return buildStudyBatchInWindow(ctx, store, userID, deck, window, cur, limit, clock, extraRounds)
-}
-
-// buildStudyBatchInWindow is buildStudyBatch given an already-resolved study-day window. GET
-// /study's per-deck loop (#169) calls this directly instead of buildStudyBatch: the window
-// depends only on the user, not the deck, so resolving it once per request rather than once per
-// contributing deck saves a redundant GetStudyDayWindow round trip per deck.
+// buildStudyBatchInWindow resolves the caller's effective FSRS params for deck, then builds one
+// batch from it -- the shared tail of GET /decks/{id}/review, GET /study and GET
+// /api/reviews/next, so they can never fetch a batch under different settings. The study-day
+// window is the caller's to resolve: it depends only on the user, not the deck, so /study's
+// per-deck loop (#169) resolves it once rather than once per contributing deck.
 func buildStudyBatchInWindow(ctx context.Context, store db.DBTX, userID pgtype.UUID, deck db.Deck,
 	window review.StudyDay, cur review.Cursor, limit int32, clock time.Time, extraRounds int32) (review.Batch, error) {
 	q := db.New(store)
@@ -435,6 +450,7 @@ func toPreviewView(p fsrs.Preview) previewView {
 
 type cardView struct {
 	CardID   string
+	DeckID   string
 	Unseen   bool
 	Question template.HTML
 	Answer   template.HTML
@@ -447,6 +463,7 @@ type cardView struct {
 func toCardView(c review.Card) cardView {
 	return cardView{
 		CardID:   c.CardID.String(),
+		DeckID:   c.DeckID.String(),
 		Unseen:   c.Unseen,
 		Question: c.Question,
 		Answer:   c.Answer,
@@ -461,6 +478,7 @@ type batchView struct {
 	Cards     []cardView
 	Cursor    string
 	Exhausted bool
+	Left      int64 // cards left in the round this batch opens (#331); 0 on any other batch
 }
 
 func toBatchView(b review.Batch) batchView {

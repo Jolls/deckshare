@@ -134,9 +134,9 @@ duplicate the pseudocode.
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/decks/{id}/review` | `can_view` + `can_study` | Reviewer page. First batch (20 cards), the precomputed 4-rating outcome per card, and the user's FSRS params are rendered inline in the response — no separate request for card 1 (§6). On a paced deck with a locked lesson still pending, the empty state also names the date it opens (#243) |
+| GET | `/decks/{id}/review` | `can_view` + `can_study` | Reviewer page. First batch (20 cards), the precomputed 4-rating outcome per card, and the user's FSRS params are rendered inline in the response — no separate request for card 1 (§6). On a paced deck with a locked lesson still pending, the empty state also names the date it opens (#243). Its batch carries the deck's "left today" count (`data-left`) for the progress bar (#331) |
 | GET | `/study` | `can_view` + `can_study` per contributing deck | "Study All" (#169): a one-shot mix across every deck the user can study, each deck's slice built via the same per-deck batch path as `/decks/{id}/review` (own FSRS params, own priority/order, capped at its own `rev.perDay`), concatenated and shuffled. `Exhausted` is always `true` — no refill, no cursor, no `deck` query param |
-| GET | `/api/reviews/next` | `can_view` + `can_study` | Refill batch, **HTML fragment** (the shared hidden-card partial, not JSON — §6: "not a client-side template driven by JSON"). Opaque keyset cursor + deck id, query params `deck`/`cursor`; the cursor's shape follows the
+| GET | `/api/reviews/next` | `can_view` + `can_study` | Refill batch, **HTML fragment** (the shared hidden-card partial, not JSON — §6: "not a client-side template driven by JSON"). The fetch that opens a "Keep studying" round (`extraRounds` > 0, empty `cursor`) also carries that round's card count for the progress bar (#331). Opaque keyset cursor + deck id, query params `deck`/`cursor`; the cursor's shape follows the
 deck's `rev.order`/`priority` preset — `(group_bit, sort_key, cardId)` for the single-query
 modes, a pair of independent sub-cursors for `mixed` (§6, `internal/review/types.go`'s `Cursor`);
 server excludes cards already reviewed this study day (§6). **401 JSON**, not the usual `RequireUser` redirect, on no session — an XHR hitting a login-page redirect would silently lose the request. Optional query param `extraRounds` (int, default 0, clamped server-side to `maxExtraRounds` = 20, #172): grants that many additional full daily presets for this fetch ("Keep studying"), never changes what is stored |
@@ -225,8 +225,9 @@ so if the owner has already fixed the note by the time they look, they see the f
 `card_flags.card_id` cascades on card delete (migration `00019_card_flags.sql`) — unlike
 `review_log.card_id`, which has no FK by decision (docs/schema.md) — because a flag carries no
 protected-training-data status (§2.5 doesn't apply here): if editing the note regenerates its
-cards, the simplest thing is for the flag to go with it. `/study` (the cross-deck mixed session)
-does not get a flag control in this pass — its queued cards don't carry a per-card deck id.
+cards, the simplest thing is for the flag to go with it. Every
+queued card carries its own deck id, which is how `/study` (the cross-deck mixed session) files each
+report against the right deck (#330).
 
 ---
 

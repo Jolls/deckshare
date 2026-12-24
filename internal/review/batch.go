@@ -29,6 +29,7 @@ type StudyDay struct {
 // Card is one due or never-seen card, rendered and previewed for the reviewer's queue.
 type Card struct {
 	CardID   pgtype.UUID
+	DeckID   pgtype.UUID // a mixed session (#169) holds cards from several decks
 	Unseen   bool
 	Question template.HTML // sanitised by render, {{type:Field}} widget already spliced
 	Answer   template.HTML
@@ -472,6 +473,7 @@ func renderQueueRows(ctx context.Context, q *db.Queries, deckID pgtype.UUID, dec
 
 		cards = append(cards, Card{
 			CardID:   r.CardID,
+			DeckID:   deckID,
 			Unseen:   r.Unseen,
 			Question: render.TypeAnswerInput(rendered.Question),
 			Answer:   render.TypeAnswerExpected(rendered.Answer),

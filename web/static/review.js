@@ -20,11 +20,13 @@
     deckId: null,
     userId: null, // acting account at page render; sent as ?u= so a switched-away tab is refused (#178)
     dayStartHour: 0, // user's study-day rollover hour (users.day_start_hour); drives the day-watch boundary
-    queue: [], // {cardId, el, branches, done, repeat}
+    expectedTotal: 0, // the session's card count as last sized by the server (data-left); see updateProgress
+    queue: [], // {cardId, deckId, el, branches, done, repeat}
     current: null, // index into state.queue
     cursor: '',
     exhausted: false,
     extraRounds: 0,
+    roundRequested: false, // "Keep studying" pressed, waiting for grades to be delivered
     pending: [], // ReviewEvents not yet sent
     inFlight: null, // ReviewEvents currently in an outstanding request, or null
     refillInFlight: false,
@@ -43,6 +45,7 @@
 
     document.addEventListener('keydown', onKeydown);
     document.body.addEventListener('htmx:afterSwap', onAfterSwap);
+    document.body.addEventListener('htmx:configRequest', onFlagConfigRequest);
     document.body.addEventListener('htmx:beforeRequest', onFlagBeforeRequest);
     document.body.addEventListener('htmx:beforeSwap', onFlagBeforeSwap);
     var stage = document.getElementById('review-stage');
@@ -76,6 +79,11 @@
 
     var known = {};
     for (var i = 0; i < state.queue.length; i++) known[state.queue[i].cardId] = true;
+    // Only a batch that opens a round is sized: the first, and the first after "Keep studying",
+    // which adds its cards to the ones already finished.
+    if (latest && latest.dataset.left) {
+      state.expectedTotal = Object.keys(known).length + parseInt(latest.dataset.left, 10);
+    }
 
     var nodes = container.querySelectorAll('article[data-card-id]');
     for (var j = 0; j < nodes.length; j++) {
@@ -88,12 +96,14 @@
       known[cardId] = true;
       state.queue.push(cardToSlot(el));
     }
+    updateProgress();
     maybeShowDone();
   }
 
   function cardToSlot(el) {
     return {
       cardId: el.dataset.cardId,
+      deckId: el.dataset.deckId,
       el: el,
       branches: {
         1: branch(el, 'again'),
@@ -125,7 +135,29 @@
     return -1;
   }
 
+  // The session progress bar (#331), counted in cards rather than grades: a card the requeue
+  // heuristic will bring back still has a pending slot, so it isn't finished yet. The total is the
+  // server's figure until the queue is exhausted, when the client holds every card and knows it
+  // exactly -- which is what guarantees the bar ends full.
+  function updateProgress() {
+    var bar = document.getElementById('study-progress');
+    if (!bar) return;
+    var seen = {};
+    var pending = {};
+    for (var i = 0; i < state.queue.length; i++) {
+      seen[state.queue[i].cardId] = true;
+      if (!state.queue[i].done) pending[state.queue[i].cardId] = true;
+    }
+    var seenCount = Object.keys(seen).length;
+    var total = state.exhausted ? seenCount : Math.max(state.expectedTotal, seenCount);
+    bar.hidden = total === 0;
+    if (total === 0) return;
+    bar.max = total;
+    bar.value = seenCount - Object.keys(pending).length;
+  }
+
   function showNext() {
+    updateProgress();
     var idx = firstPendingIndex();
     var stage = document.getElementById('review-stage');
     if (idx === -1) {
@@ -186,6 +218,13 @@
   function isFlagStatusTarget(evt) {
     return !!(evt.detail && evt.detail.target && evt.detail.target.matches &&
       evt.detail.target.matches('[data-flag-status]'));
+  }
+
+  // Files the report against the deck of the card on screen: Study All mixes decks, so no single
+  // hx-post path is right for the whole page (#330).
+  function onFlagConfigRequest(evt) {
+    if (!isFlagStatusTarget(evt) || state.current === null) return;
+    evt.detail.path = '/decks/' + state.queue[state.current].deckId + '/cards/flags';
   }
 
   function onFlagBeforeRequest(evt) {
@@ -301,7 +340,7 @@
   // Suspend/bury/flag (#223): a settings write on the card, never a review -- it must never
   // reach the grade batch endpoint or review_log (§2.7). This mirrors grade()'s skip-the-card
   // bookkeeping (card.done + showNext()) but deliberately omits everything else grade() does:
-  // no push to state.pending, no card-graded event, no scheduleFlush(). A failed request leaves
+  // no push to state.pending, no scheduleFlush(). A failed request leaves
   // the card in place and surfaces #review-error rather than silently advancing past a card
   // whose suspend/bury/flag didn't actually take.
   function sendCardState(fields, flagBtn) {
@@ -400,7 +439,6 @@
 
     maybeRequeue(card, branch, rating);
 
-    document.body.dispatchEvent(new CustomEvent('card-graded', { detail: ev }));
     scheduleFlush();
     showNext();
   }
@@ -445,7 +483,7 @@
     // onBatchSettled replaces it with the server's post-grade preview when this grade's POST
     // comes back, which is normally several cards before this slot is shown (#142).
     state.queue.splice(insertAt, 0, {
-      cardId: card.cardId, el: card.el, branches: card.branches, done: false, repeat: true,
+      cardId: card.cardId, deckId: card.deckId, el: card.el, branches: card.branches, done: false, repeat: true,
     });
   }
 
@@ -509,7 +547,19 @@
   // this button exists to reach. Restarting is safe: indexBatch's known[cardId] map already drops
   // any card already queued or graded this session, and the server still excludes anything with
   // last_review >= study_day_start.
+  //
+  // The round starts only once every grade has been delivered. The server still counts an unsent
+  // card as left and offers it again, so an early fetch would oversize the progress bar (#331), or
+  // return nothing but cards indexBatch drops and leave the page blank.
   function onStudyMoreClick() {
+    state.roundRequested = true;
+    flush();
+    startRequestedRound();
+  }
+
+  function startRequestedRound() {
+    if (!state.roundRequested || state.inFlight || state.pending.length > 0) return;
+    state.roundRequested = false;
     state.extraRounds++;
     state.exhausted = false;
     state.cursor = '';
@@ -615,7 +665,12 @@
           showDeliveryError('A grade could not be saved (' + r.status + '). Check your device clock or deck access.');
         }
       }
-      if (state.pending.length > 0) scheduleFlush();
+      if (state.roundRequested) {
+        flush();
+        startRequestedRound();
+      } else if (state.pending.length > 0) {
+        scheduleFlush();
+      }
       return;
     }
 
@@ -632,6 +687,7 @@
       // 401 is deliberately excluded and handled just below.
       console.error('deckshare: batch rejected (' + status + '), dropping ' + sent.length + ' event(s)');
       showDeliveryError('Some grades failed to save (status ' + status + '). Reload the page and try again.');
+      startRequestedRound();
       return;
     }
 
