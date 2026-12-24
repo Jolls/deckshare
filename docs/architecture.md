@@ -347,6 +347,11 @@ The parts you need without opening it:
   `users.last_seen_version` (#266): the newest app version whose release notes the user has
   opened or dismissed; `docs/release-notes.md` (embedded, user-facing, only user-visible
   releases) drives `/release-notes` and the what's-new bar.
+- **The daily streak is derived, not stored** (#336). `internal/review/streak.go` folds the user's
+  distinct study days from `review_log`; only the star's points 3–5 are recorded
+  (`study_day_goals`), by a check that runs after the grade transaction commits so it can never
+  roll a grade back, and again when a card is buried or suspended. Past days are re-bucketed when
+  the user changes timezone or day start hour, which can change the streak; Settings says so.
 - `review_log` is append-only training data. `user_fsrs_params.params` is a JSON array plus
   an explicit `fsrs_version`.
 - **The day boundary is not midnight UTC.** It's a per-user rollover hour (default 04:00
@@ -931,6 +936,7 @@ seemed tidier."
 | Empty cards on cloze-ordinal removal | Kept as "empty cards" until the user runs Tools → Empty Cards | Deleted immediately by the edit that removed the ordinal, cascading that card's `user_card_state` (§54, `internal/db/cards.go`'s `SyncNoteCards`, docs/schema.md's card-regeneration diff rule). No empty-cards concept exists; building one wasn't required by any Phase 1 step |
 | New-card queue order | Deck-config-driven gather/insertion mode (order added, random, and others, per deck) plus deck-tree limits and learn-ahead, all folding into one cross-deck queue | New cards sort by `cards.import_due_position`: the imported `due` position when the import carried one (#82); a card created in DeckShare joins the end of its deck queue (deck max + 1, #240). Ties, and the few cards still NULL (not new when imported), which sort after every real position, fall back to `card_id`. Preserves the order a user actually saw in Anki without requiring `dconf`/deck-config import; full gather-mode configurability, deck-tree limits, and cross-day interleaving stay unbuilt, tracked under #117 |
 | "Study all decks" button | Anki's deck list has no such button; the closest analogue is a filtered deck manually configured to pull from everywhere | `GET /study` (#169): a one-shot mix, each deck's slice fetched via the *same* per-deck batch path as `/decks/{id}/review` (its own FSRS params, priority, order, capped at its own `rev.perDay`), concatenated and shuffled for one page view. Not a persistent filtered/custom-study deck (previous row) and not the cross-deck queue described in the row above — no new deck-level state, no refill/paging across decks (composite cursor deliberately not built), re-mixed fresh on every visit |
+| Study streak | None built in; the Stats graphs report days studied | A per-user daily streak and five-point star on `/decks` and `/stats` (#336). Not forced by multiuser: it is a motivation feature. It only reads `review_log`, no goal depends on which rating was pressed, and it affects neither scheduling nor export |
 
 ### Unforced — resolved
 

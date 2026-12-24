@@ -98,6 +98,7 @@ func (q *Queries) CountNewIntroducedTodayForUser(ctx context.Context, arg CountN
 
 const countQueueForDeck = `-- name: CountQueueForDeck :one
 SELECT count(*) FILTER (WHERE ucs.user_id IS NULL)   AS new_count,
+       count(*) FILTER (WHERE ucs.state = 0)         AS unanswered_count,
        count(*) FILTER (WHERE ucs.state IN (1, 3))   AS learning_count,
        count(*) FILTER (WHERE ucs.state = 2)         AS due_count
 FROM cards c
@@ -123,9 +124,10 @@ type CountQueueForDeckParams struct {
 }
 
 type CountQueueForDeckRow struct {
-	NewCount      int64
-	LearningCount int64
-	DueCount      int64
+	NewCount        int64
+	UnansweredCount int64
+	LearningCount   int64
+	DueCount        int64
 }
 
 // Queue summary (New/Learning/Due) for one deck's study page (#80). Same eligibility filters as
@@ -133,7 +135,9 @@ type CountQueueForDeckRow struct {
 // the release-day gate (#242) -- so the counts agree with what /decks/{id}/review actually
 // serves. Gating the fetch without gating the counts would have a paced deck advertise "300 new"
 // while serving 20, which is the #101/#106 divergence repeated. Learning folds together state 1
-// (learning) and 3 (relearning); Due is state 2 (review).
+// (learning) and 3 (relearning); Due is state 2 (review). unanswered_count is a never-answered
+// card that has a row anyway, because it was buried, suspended or flagged first: ListDueCardsForStudy
+// serves it uncapped, so newQueueCounts adds it to New and Left outside the daily limits (#336).
 func (q *Queries) CountQueueForDeck(ctx context.Context, arg CountQueueForDeckParams) (CountQueueForDeckRow, error) {
 	row := q.db.QueryRow(ctx, countQueueForDeck,
 		arg.UserID,
@@ -144,7 +148,12 @@ func (q *Queries) CountQueueForDeck(ctx context.Context, arg CountQueueForDeckPa
 		arg.CurrentClassDay,
 	)
 	var i CountQueueForDeckRow
-	err := row.Scan(&i.NewCount, &i.LearningCount, &i.DueCount)
+	err := row.Scan(
+		&i.NewCount,
+		&i.UnansweredCount,
+		&i.LearningCount,
+		&i.DueCount,
+	)
 	return i, err
 }
 
@@ -159,6 +168,7 @@ WITH la AS (
 )
 SELECT c.deck_id                                     AS deck_id,
        count(*) FILTER (WHERE ucs.user_id IS NULL)   AS new_count,
+       count(*) FILTER (WHERE ucs.state = 0)         AS unanswered_count,
        count(*) FILTER (WHERE ucs.state IN (1, 3))   AS learning_count,
        count(*) FILTER (WHERE ucs.state = 2)         AS due_count
 FROM cards c
@@ -185,10 +195,11 @@ type CountQueueForUserParams struct {
 }
 
 type CountQueueForUserRow struct {
-	DeckID        pgtype.UUID
-	NewCount      int64
-	LearningCount int64
-	DueCount      int64
+	DeckID          pgtype.UUID
+	NewCount        int64
+	UnansweredCount int64
+	LearningCount   int64
+	DueCount        int64
 }
 
 // Same queue summary, grouped by deck, for the /decks list (#80). One query for every deck the
@@ -222,6 +233,7 @@ func (q *Queries) CountQueueForUser(ctx context.Context, arg CountQueueForUserPa
 		if err := rows.Scan(
 			&i.DeckID,
 			&i.NewCount,
+			&i.UnansweredCount,
 			&i.LearningCount,
 			&i.DueCount,
 		); err != nil {

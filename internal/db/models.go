@@ -141,6 +141,14 @@ type Session struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type StudyDayGoal struct {
+	UserID           pgtype.UUID
+	StudyDay         pgtype.Date
+	DeckFinished     bool
+	AllDecksFinished bool
+	ExtraStudied     bool
+}
+
 type Template struct {
 	ID          pgtype.UUID
 	NoteTypeID  pgtype.UUID
@@ -164,6 +172,7 @@ type User struct {
 	ColorScheme     string
 	LastSeenVersion string
 	Accent          string
+	WeekendsOff     bool
 }
 
 type UserCardState struct {

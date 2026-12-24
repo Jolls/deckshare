@@ -218,7 +218,8 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 		}
 		defer func() { _ = tx.Rollback(r.Context()) }()
 
-		results, err := review.GradeBatch(r.Context(), tx, user.ID, now(), events)
+		clock := now()
+		results, err := review.GradeBatch(r.Context(), tx, user.ID, clock, events)
 		if err != nil {
 			serverError(w, r, err)
 			return
@@ -226,6 +227,7 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 		if !commitTx(w, r, tx) {
 			return
 		}
+		recordStudyGoals(r.Context(), store, user.ID, clock, appliedIDs(results), pgtype.UUID{})
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

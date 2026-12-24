@@ -15,7 +15,7 @@ const createUser = `-- name: CreateUser :one
 INSERT INTO users (email, password_hash, display_name, last_seen_version)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (lower(email)) DO NOTHING
-RETURNING id, email, password_hash, display_name, timezone, day_start_hour, created_at, avatar_sha256, color_scheme, last_seen_version, accent
+RETURNING id, email, password_hash, display_name, timezone, day_start_hour, created_at, avatar_sha256, color_scheme, last_seen_version, accent, weekends_off
 `
 
 type CreateUserParams struct {
@@ -45,6 +45,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.ColorScheme,
 		&i.LastSeenVersion,
 		&i.Accent,
+		&i.WeekendsOff,
 	)
 	return i, err
 }
@@ -61,7 +62,7 @@ func (q *Queries) EmailExists(ctx context.Context, email string) (bool, error) {
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, password_hash, display_name, timezone, day_start_hour, created_at, avatar_sha256, color_scheme, last_seen_version, accent FROM users WHERE id = $1
+SELECT id, email, password_hash, display_name, timezone, day_start_hour, created_at, avatar_sha256, color_scheme, last_seen_version, accent, weekends_off FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -79,12 +80,13 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.ColorScheme,
 		&i.LastSeenVersion,
 		&i.Accent,
+		&i.WeekendsOff,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, password_hash, display_name, timezone, day_start_hour, created_at, avatar_sha256, color_scheme, last_seen_version, accent FROM users WHERE lower(email) = lower($1)
+SELECT id, email, password_hash, display_name, timezone, day_start_hour, created_at, avatar_sha256, color_scheme, last_seen_version, accent, weekends_off FROM users WHERE lower(email) = lower($1)
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -102,6 +104,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.ColorScheme,
 		&i.LastSeenVersion,
 		&i.Accent,
+		&i.WeekendsOff,
 	)
 	return i, err
 }
@@ -187,5 +190,20 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		arg.Timezone,
 		arg.DayStartHour,
 	)
+	return err
+}
+
+const updateUserWeekendsOff = `-- name: UpdateUserWeekendsOff :exec
+UPDATE users SET weekends_off = $2 WHERE id = $1
+`
+
+type UpdateUserWeekendsOffParams struct {
+	ID          pgtype.UUID
+	WeekendsOff bool
+}
+
+// Streak setting (#336). Keyed only on the session user's id -- no id ever comes from the form.
+func (q *Queries) UpdateUserWeekendsOff(ctx context.Context, arg UpdateUserWeekendsOffParams) error {
+	_, err := q.db.Exec(ctx, updateUserWeekendsOff, arg.ID, arg.WeekendsOff)
 	return err
 }

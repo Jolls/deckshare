@@ -96,6 +96,7 @@ type settingsView struct {
 	FsrsSuccess       string
 	AppearanceError   string
 	AppearanceSuccess string
+	StreakSuccess     string
 }
 
 // buildSettingsView assembles the fields every /settings render needs regardless of which
@@ -281,6 +282,31 @@ func registerSettingsRoutes(mux *http.ServeMux, a *auth.Service, store db.Beginn
 		user.ColorScheme, user.Accent = scheme, accent // so this very response paints in the new look
 		view := buildSettingsView(user, retention)
 		view.AppearanceSuccess = "Appearance updated"
+		render(w, pages["settings"], http.StatusOK, view)
+	})))
+
+	// An unchecked checkbox posts nothing, so anything but "1" is off. The streak is recalculated on
+	// every read, so there is nothing else to update (#336).
+	mux.Handle("POST /settings/streak", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := auth.UserFromContext(r.Context())
+		if !parseForm(w, r) {
+			return
+		}
+		retention, err := currentRetention(r.Context(), store, user.ID)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		weekendsOff := r.PostForm.Get("weekends_off") == "1"
+		if err := db.New(store).UpdateUserWeekendsOff(r.Context(), db.UpdateUserWeekendsOffParams{
+			ID: user.ID, WeekendsOff: weekendsOff,
+		}); err != nil {
+			serverError(w, r, err)
+			return
+		}
+		user.WeekendsOff = weekendsOff
+		view := buildSettingsView(user, retention)
+		view.StreakSuccess = "Streak setting updated"
 		render(w, pages["settings"], http.StatusOK, view)
 	})))
 

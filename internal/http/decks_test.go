@@ -1133,3 +1133,75 @@ func TestDeckQueueCounts_RespectTheReleaseGate(t *testing.T) {
 		t.Errorf("decks list should count 3 cards and 0 new for a fully locked deck:\n%s", w.Body.String())
 	}
 }
+
+// The decks list, the deck page and the "Study All" button each total the same decks, so their
+// "Left today" figures must agree (#336 folds the calculations into one).
+func TestDeckQueueCounts_ListDeckPageAndTotalAgree(t *testing.T) {
+	ctx := context.Background()
+	clock := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	f := newDeckFixture(t, clock, 5)
+	f.setPreset(t, `{"new":{"perDay":2},"rev":{"perDay":3},"priority":"mixed"}`)
+	cards := lookupCardIDs(t, ctx, f.tx, f.deckID)
+	for _, id := range cards[:3] {
+		f.seedReviewState(t, id, clock.Add(-time.Hour), clock.Add(-48*time.Hour))
+	}
+	gradeCard(t, f.handler, f.cookie, cards[0], 3, clock)
+
+	var noteTypeID string
+	if err := f.tx.QueryRow(ctx, `SELECT id FROM note_types WHERE owner_id = $1 AND name = 'Basic2'`, f.userID).Scan(&noteTypeID); err != nil {
+		t.Fatalf("lookup note type: %v", err)
+	}
+	secondPath := doRequest(f.handler, "POST", "/decks", "name=Second Deck", f.cookie, "http://example.com").Header().Get("Location")
+	addNotes(t, f.handler, f.cookie, secondPath, noteTypeID, 4)
+
+	get := func(path string) string {
+		w := doRequest(f.handler, "GET", path, "", f.cookie, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d", path, w.Code)
+		}
+		return w.Body.String()
+	}
+	list := get("/decks")
+	for _, tt := range []struct{ path, left, row string }{
+		{f.deckPath, "Left today: 2", `<td>5</td>\s*<td>2</td>\s*<td>0</td>\s*<td>2</td>\s*<td>2</td>`},
+		{secondPath, "Left today: 4", `<td>4</td>\s*<td>4</td>\s*<td>0</td>\s*<td>0</td>\s*<td>4</td>`},
+	} {
+		if body := get(tt.path); !strings.Contains(body, tt.left) {
+			t.Errorf("GET %s missing %q:\n%s", tt.path, tt.left, body)
+		}
+		if !regexp.MustCompile(tt.row).MatchString(list) {
+			t.Errorf("/decks missing row %s:\n%s", tt.row, list)
+		}
+	}
+	if !strings.Contains(list, "Study All (6)") {
+		t.Errorf("/decks should total 6 left:\n%s", list)
+	}
+}
+
+// A card buried, suspended or flagged before its first answer keeps a state-0 row. Once it is back
+// it is served whatever the daily limits say, so it must count as New and in "Left today" (#336).
+func TestDeckQueueCounts_UnansweredCardWithStateRow(t *testing.T) {
+	clock := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	for _, tt := range []struct{ name, preset, row string }{
+		{"within the limits", `{}`, `<td>2</td>\s*<td>2</td>\s*<td>0</td>\s*<td>0</td>\s*<td>2</td>`},
+		{"limits used up", `{"new":{"perDay":0},"rev":{"perDay":0}}`, `<td>2</td>\s*<td>1</td>\s*<td>0</td>\s*<td>0</td>\s*<td>1</td>`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDeckFixture(t, clock, 2)
+			f.setPreset(t, tt.preset)
+			cards := lookupCardIDs(t, context.Background(), f.tx, f.deckID)
+			if _, err := f.tx.Exec(context.Background(), `INSERT INTO user_card_state (user_id, card_id, due, buried_until)
+				VALUES ($1, $2, $3, '2026-03-02')`, f.userID, cards[0], clock.Add(-24*time.Hour)); err != nil {
+				t.Fatalf("seed expired bury: %v", err)
+			}
+			list := doRequest(f.handler, "GET", "/decks", "", f.cookie, "").Body.String()
+			if !regexp.MustCompile(tt.row).MatchString(list) {
+				t.Errorf("/decks missing row %s:\n%s", tt.row, list)
+			}
+			left := len(extractCardIDs(doRequest(f.handler, "GET", f.deckPath+"/review", "", f.cookie, "").Body.String()))
+			if want := fmt.Sprintf("Left today: %d", left); left == 0 || !strings.Contains(doRequest(f.handler, "GET", f.deckPath, "", f.cookie, "").Body.String(), want) {
+				t.Errorf("deck page should read %q, the number of cards the reviewer serves", want)
+			}
+		})
+	}
+}
