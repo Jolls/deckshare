@@ -6,9 +6,7 @@
 
 <p id="review-error" hidden></p>
 
-<p x-data="{ count: 0 }" @card-graded.window="count++" x-show="count > 0" x-cloak>
-  <small><span x-text="count"></span> reviewed this session</small>
-</p>
+<progress id="study-progress" aria-label="Session progress" value="0" max="1" hidden></progress>
 
 <section id="review-stage" hidden class="review-card deckshare-card">
   <div class="card-question"></div>
@@ -22,21 +20,7 @@
     <button type="button" data-rating="3">Good <small data-interval-for="3"></small></button>
     <button type="button" data-rating="4">Easy <small data-interval-for="4"></small></button>
   </p>
-  <p class="flag-control">
-    <button type="button" class="outline btn-sm" data-flag-toggle
-            title="Report a problem with this card to the deck's editors">🚩 Report a problem</button>
-    <span data-flag-form hidden>
-      <textarea data-flag-comment maxlength="2000" placeholder="What's wrong with this card?"></textarea>
-      <input type="hidden" data-flag-card-id>
-      <button type="button"
-              hx-post="/decks/{{.Deck.ID}}/cards/flags"
-              hx-trigger="click[document.querySelector('[data-flag-comment]').value.trim() !== '']"
-              hx-vals="js:{cardId: document.querySelector('[data-flag-card-id]').value, comment: document.querySelector('[data-flag-comment]').value}"
-              hx-target="[data-flag-status]" hx-swap="innerHTML">Submit</button>
-      <button type="button" data-flag-cancel>Cancel</button>
-    </span>
-    <span data-flag-status></span>
-  </p>
+  {{template "flagControl"}}
   <!-- Suspend/Bury/Mark (#223) hidden pending re-evaluation of their UX -- the write path and
        JS wiring stay in place so re-enabling is just removing `hidden` here. -->
   <p class="state-controls" hidden>
@@ -68,5 +52,5 @@
   </nav>
 </section>
 
-<script src="/static/review.js" defer data-deck-id="{{.Deck.ID}}" data-user-id="{{.User.ID}}" data-day-start-hour="{{.User.DayStartHour}}"></script>
+<script src="/static/review.js?v={{appVersion}}" defer data-deck-id="{{.Deck.ID}}" data-user-id="{{.User.ID}}" data-day-start-hour="{{.User.DayStartHour}}"></script>
 {{end}}

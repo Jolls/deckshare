@@ -62,11 +62,6 @@
     animation: card-answer-in 200ms ease-out;
 }
 
-/* Alpine hides [x-cloak] elements until it boots; without this rule the attribute is inert. */
-[x-cloak] {
-    display: none !important;
-}
-
 /* Compact button for inline table actions (e.g. the decks-list Study button) -- Pico's default
    button padding is sized for standalone use, not a table cell. */
 .btn-sm {

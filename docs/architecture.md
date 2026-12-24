@@ -461,7 +461,7 @@ inline in the page response, every refill — renders as a hidden HTML node (e.g
 client-side template driven by JSON. A small local JS module owns the in-session queue on top
 of that: which card is current, the local learning-steps requeue decision, unseen-count
 tracking, and toggling `hidden`/revealing the answer. It never touches the network itself.
-Instead it dispatches plain DOM events (`refill-needed`, `card-graded`, `flush-events`) at the
+Instead it dispatches plain DOM events (`refill-needed`, `flush-events`) at the
 right moments, and htmx attributes listen for those: a hidden element with
 `hx-trigger="refill-needed from:body" hx-get="/api/reviews/next" hx-swap="beforeend"` appends the
 next batch's hidden cards, and a second hidden element with

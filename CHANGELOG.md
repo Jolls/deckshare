@@ -8,6 +8,26 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.27] - 2026-12-23
+
+### Added
+- "Report a problem" on Study All. Each queued card carries its own deck id, so a report is filed
+  against the deck the card belongs to ([#330](https://github.com/Jolls/deckshare/issues/330)).
+- Progress bar on the deck study page and Study All, sized by the deck's "left today" count and
+  resized once per "Keep studying" round ([#331](https://github.com/Jolls/deckshare/issues/331)).
+
+### Changed
+- `review.js` is requested with the app version (`?v=`), so an upgrade is not left running the
+  previous script from the hour-long static cache.
+
+### Fixed
+- "Keep studying" waits for outstanding grades to be delivered. Pressed sooner, the server offered
+  the same cards again, the client dropped them as duplicates, and the page could stay blank.
+
+### Removed
+- The "N reviewed this session" counter, replaced by the progress bar
+  ([#331](https://github.com/Jolls/deckshare/issues/331)).
+
 ## [0.3.26] - 2026-12-23
 
 ### Fixed

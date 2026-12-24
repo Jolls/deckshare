@@ -838,7 +838,7 @@ func TestReviewPage_HiddenCardShape(t *testing.T) {
 	pageAttrs := extractCardAttrs(t, pageResp.Body.String(), cardID)
 
 	wantKeys := []string{
-		"data-card-id", "data-unseen",
+		"data-card-id", "data-deck-id", "data-unseen",
 		"data-again-due", "data-again-state", "data-again-scheduled-days",
 		"data-hard-due", "data-hard-state", "data-hard-scheduled-days",
 		"data-good-due", "data-good-state", "data-good-scheduled-days",
@@ -1083,6 +1083,127 @@ func TestStudyAll_MixesAcrossDecks(t *testing.T) {
 	}
 	if fromA != 1 || fromB != 2 {
 		t.Errorf("got %d from deck A, %d from deck B, want 1 and 2", fromA, fromB)
+	}
+}
+
+// reportControlMarkers are the hooks review.js drives the "Report a problem" control by.
+var reportControlMarkers = []string{"data-flag-toggle", "data-flag-comment", "data-flag-card-id", "data-flag-status"}
+
+// /static/ is cached for an hour, so an upgrade must change review.js's URL: the page's markup and
+// the script that drives it (the report form's path, the progress bar) only work as a pair.
+func TestStudyPages_VersionReviewScript(t *testing.T) {
+	f := newDeckFixture(t, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), 1)
+	want := `src="/static/review.js?v=` + appVersion + `"`
+	for _, path := range []string{f.deckPath + "/review", "/study"} {
+		if body := doRequest(f.handler, "GET", path, "", f.cookie, "").Body.String(); !strings.Contains(body, want) {
+			t.Errorf("%s missing %s", path, want)
+		}
+	}
+}
+
+func TestReviewPage_HasReportProblemControl(t *testing.T) {
+	f := newDeckFixture(t, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), 1)
+	body := doRequest(f.handler, "GET", f.deckPath+"/review", "", f.cookie, "").Body.String()
+	for _, m := range reportControlMarkers {
+		if !strings.Contains(body, m) {
+			t.Errorf("review page missing %s", m)
+		}
+	}
+}
+
+// #330: the mixed session spans decks, so each card must name its own deck for a report on it
+// to be filed against the right one.
+func TestStudyAll_HasReportProblemControl(t *testing.T) {
+	tx := beginTx(t)
+	clock := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	handler, a := newTestHandler(t, tx, auth.Config{}, func() time.Time { return clock })
+	cookie := loginCookie(t, tx, a, testEmail(), "correct-horse-battery")
+	deckAID, cardAID := setupOneCard(t, tx, handler, cookie)
+	var noteTypeID string
+	if err := tx.QueryRow(context.Background(), `SELECT note_type_id FROM notes n JOIN cards c ON c.note_id = n.id WHERE c.id = $1`, cardAID).Scan(&noteTypeID); err != nil {
+		t.Fatalf("lookup note type: %v", err)
+	}
+	w := doRequest(handler, "POST", "/decks", "name=E", cookie, "http://example.com")
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("create deck B status = %d: %s", w.Code, w.Body.String())
+	}
+	deckBPath := w.Header().Get("Location")
+	addNotes(t, handler, cookie, deckBPath, noteTypeID, 1)
+
+	body := doRequest(handler, "GET", "/study", "", cookie, "").Body.String()
+	for _, m := range reportControlMarkers {
+		if !strings.Contains(body, m) {
+			t.Errorf("study page missing %s", m)
+		}
+	}
+	for _, deckID := range []string{deckAID, strings.TrimPrefix(deckBPath, "/decks/")} {
+		cards := cardIDsForDeck(t, tx, deckID)
+		if len(cards) != 1 {
+			t.Fatalf("deck %s has %d cards, want 1", deckID, len(cards))
+		}
+		for cardID := range cards {
+			if got := extractCardAttrs(t, body, cardID)["data-deck-id"]; got != deckID {
+				t.Errorf("card %s data-deck-id = %q, want %q", cardID, got, deckID)
+			}
+		}
+	}
+}
+
+// #331: the bar's starting total is everything left today, not just the first page of cards.
+func TestReviewPage_ProgressBarTotal(t *testing.T) {
+	const left = initialBatchSize + 2
+	f := newDeckFixture(t, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), left+3)
+	f.setPreset(t, fmt.Sprintf(`{"new":{"perDay":%d},"rev":{"perDay":%d}}`, left, left))
+
+	body := doRequest(f.handler, "GET", f.deckPath+"/review", "", f.cookie, "").Body.String()
+	if n := len(extractCardIDs(body)); n != initialBatchSize {
+		t.Fatalf("got %d cards on the page, want %d", n, initialBatchSize)
+	}
+	for _, want := range []string{`id="study-progress"`, fmt.Sprintf(`data-left="%d"`, left)} {
+		if !strings.Contains(body, want) {
+			t.Errorf("review page missing %s", want)
+		}
+	}
+	if strings.Contains(body, "reviewed this session") {
+		t.Error("the progress bar replaces the reviewed-this-session counter")
+	}
+}
+
+// #331: "Keep studying" restarts the cursor, and that first fetch carries the whole extra round's
+// count so the bar drops back once instead of again at every refill. Ordinary refills carry none.
+func TestReviewNext_ExtraRoundCarriesLeft(t *testing.T) {
+	f := newDeckFixture(t, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), initialBatchSize+10)
+	const perDay = 12
+	f.setPreset(t, fmt.Sprintf(`{"new":{"perDay":%d},"rev":{"perDay":%d}}`, perDay, perDay))
+	next := func(query string) string {
+		t.Helper()
+		w := doRequest(f.handler, "GET", "/api/reviews/next?deck="+f.deckID+query, "", f.cookie, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("next%s status = %d: %s", query, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	roundStart := next("&cursor=&extraRounds=1")
+	if want := fmt.Sprintf(`data-left="%d"`, 2*perDay); !strings.Contains(roundStart, want) {
+		t.Errorf("start of an extra round missing %s", want)
+	}
+	if body := next("&extraRounds=1&cursor=" + url.QueryEscape(extractCursor(t, roundStart))); strings.Contains(body, "data-left=") {
+		t.Error("a refill inside an extra round must not carry data-left")
+	}
+	if body := next("&cursor="); strings.Contains(body, "data-left=") {
+		t.Error("a refill outside an extra round must not carry data-left")
+	}
+}
+
+func TestStudyAll_HasProgressBar(t *testing.T) {
+	f := newDeckFixture(t, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), 1)
+	body := doRequest(f.handler, "GET", "/study", "", f.cookie, "").Body.String()
+	if !strings.Contains(body, `id="study-progress"`) {
+		t.Error("study page missing the progress bar")
+	}
+	if strings.Contains(body, "reviewed this session") {
+		t.Error("the progress bar replaces the reviewed-this-session counter")
 	}
 }
 

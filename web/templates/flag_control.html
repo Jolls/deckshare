@@ -1,0 +1,19 @@
+{{define "flagControl"}}
+{{- /* The _ in hx-post is a placeholder: review.js swaps in the deck of the card on screen, which
+       on Study All changes from card to card (#330). */ -}}
+<p class="flag-control">
+  <button type="button" class="outline btn-sm" data-flag-toggle
+          title="Report a problem with this card to the deck's editors">🚩 Report a problem</button>
+  <span data-flag-form hidden>
+    <textarea data-flag-comment maxlength="2000" placeholder="What's wrong with this card?"></textarea>
+    <input type="hidden" data-flag-card-id>
+    <button type="button"
+            hx-post="/decks/_/cards/flags"
+            hx-trigger="click[document.querySelector('[data-flag-comment]').value.trim() !== '']"
+            hx-vals="js:{cardId: document.querySelector('[data-flag-card-id]').value, comment: document.querySelector('[data-flag-comment]').value}"
+            hx-target="[data-flag-status]" hx-swap="innerHTML">Submit</button>
+    <button type="button" data-flag-cancel>Cancel</button>
+  </span>
+  <span data-flag-status></span>
+</p>
+{{end}}
