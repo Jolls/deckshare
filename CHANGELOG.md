@@ -19,6 +19,13 @@ The patch number increments with every PR (CLAUDE.md §14).
   Seen, and Recall on the dashboard and Stats page leaves it out
   ([#338](https://github.com/Jolls/deckshare/issues/338)).
 
+## [0.3.30] - 2026-12-24
+
+### Added
+- Stats page: an Upcoming reviews chart (cards due per study day for the next 30, plus an Overdue
+  bar) and a Cards table counting new, learning, review, relearning and suspended cards, overall and
+  per deck ([#228](https://github.com/Jolls/deckshare/issues/228)).
+
 ## [0.3.29] - 2026-12-24
 
 ### Added
