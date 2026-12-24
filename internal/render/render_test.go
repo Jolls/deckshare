@@ -425,3 +425,24 @@ func TestRenderCard_SanitisesAssembledHTML(t *testing.T) {
 		t.Errorf("answer = %q", c.Answer.HTML)
 	}
 }
+
+// The expected answer is what a learner can type (#226): a line break is a space, and audio isn't text.
+func TestRenderCard_TypeExpectedIsTypable(t *testing.T) {
+	for _, tt := range []struct{ value, want string }{
+		{"New York<br>USA", "New York USA"},
+		{"New York<br />USA", "New York USA"},
+		{"<div>New York</div><div>USA</div>", "New York USA"},
+		{"New&nbsp;York", "New York"},
+		{"perro[sound:perro.mp3]", "perro"},
+		{"<b>per</b>ro", "perro"},
+		{"a [b] c", "a [b] c"},
+	} {
+		c, err := RenderCard(Template{Qfmt: "{{type:Front}}", Afmt: "x"}, note(Field{"Front", tt.value}), 0, false)
+		if err != nil {
+			t.Fatalf("RenderCard(%q): %v", tt.value, err)
+		}
+		if got := c.Question.Type.Expected; got != tt.want {
+			t.Errorf("Expected for %q = %q, want %q", tt.value, got, tt.want)
+		}
+	}
+}

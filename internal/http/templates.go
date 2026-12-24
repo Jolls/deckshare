@@ -16,8 +16,8 @@ import (
 // docs/plans/56-reviewer-batch-grading.md), so the two can never draw different markup for the
 // same card shape.
 var pagePartials = map[string][]string{
-	"review":         {"templates/review_cards.html", "templates/flag_control.html", "templates/back_to_deck.html"},
-	"study":          {"templates/review_cards.html", "templates/flag_control.html", "templates/back_to_decks.html"},
+	"review":         {"templates/review_cards.html", "templates/flag_control.html", "templates/review_controls.html", "templates/back_to_deck.html"},
+	"study":          {"templates/review_cards.html", "templates/flag_control.html", "templates/review_controls.html", "templates/back_to_decks.html"},
 	"deck_edit":      {"templates/back_to_deck.html"},
 	"access":         {"templates/messages.html", "templates/back_to_deck.html"},
 	"progress":       {"templates/back_to_deck.html"},

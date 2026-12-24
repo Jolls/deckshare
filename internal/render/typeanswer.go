@@ -21,8 +21,8 @@ func TypeAnswerInput(r Rendered) template.HTML {
 }
 
 // TypeAnswerExpected splices the expected answer, escaped, into r.HTML at the placeholder -- the
-// answer side's counterpart. A later reviewer session can replace this with a typed-vs-expected
-// diff node; the placeholder contract is what makes that a one-function change.
+// answer side's counterpart. The reviewer fills the same element with a typed-vs-expected
+// comparison on reveal (web/static/review.js, #226).
 func TypeAnswerExpected(r Rendered) template.HTML {
 	if r.Type == nil {
 		return r.HTML

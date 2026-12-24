@@ -236,6 +236,48 @@ func (q *Queries) ListCardsForNoteForUpdate(ctx context.Context, noteID pgtype.U
 	return items, nil
 }
 
+const listEditableNotesForCards = `-- name: ListEditableNotesForCards :many
+SELECT c.id AS card_id, n.id AS note_id
+FROM cards c
+JOIN notes n        ON n.id = c.note_id
+JOIN deck_access da ON da.deck_id = n.deck_id AND da.user_id = $1
+                   AND da.can_view AND da.can_edit_content
+WHERE c.id = ANY($2::uuid[])
+`
+
+type ListEditableNotesForCardsParams struct {
+	UserID  pgtype.UUID
+	CardIds []pgtype.UUID
+}
+
+type ListEditableNotesForCardsRow struct {
+	CardID pgtype.UUID
+	NoteID pgtype.UUID
+}
+
+// The note behind each card whose note the user may edit, for the reviewer's Edit note link (#229). Same
+// rule as GetNoteForContentEdit, which authorises the form the link opens: the note's own deck
+// decides, and an imported note's cards can sit in other decks.
+func (q *Queries) ListEditableNotesForCards(ctx context.Context, arg ListEditableNotesForCardsParams) ([]ListEditableNotesForCardsRow, error) {
+	rows, err := q.db.Query(ctx, listEditableNotesForCards, arg.UserID, arg.CardIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEditableNotesForCardsRow
+	for rows.Next() {
+		var i ListEditableNotesForCardsRow
+		if err := rows.Scan(&i.CardID, &i.NoteID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const offsetCardOrdinalsForTemplates = `-- name: OffsetCardOrdinalsForTemplates :execrows
 UPDATE cards SET ordinal = -(ordinal + 1) WHERE template_id = ANY($1::uuid[])
 `

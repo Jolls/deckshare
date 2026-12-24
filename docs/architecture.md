@@ -678,7 +678,10 @@ each item closes a specific attack, not a generic one:
   separate insertion the reviewer performs after sanitisation, not as HTML that flows through
   `sanitiseCardHtml`; conflating the two either lets an `<input>` sneak into the allowlist (attack
   surface) or the sanitiser silently strips the answer widget (feature that quietly stops
-  working, the more likely outcome if this gets missed).
+  working, the more likely outcome if this gets missed). On reveal, `review.js` compares what was
+  typed with the expected answer and marks the differences
+  ([#226](https://github.com/Jolls/deckshare/issues/226)). That stays in the browser: it sets no
+  rating and is never part of a grade event (CLAUDE.md §2.7).
 
 **Dark mode (#268, #276).** Cards follow the user's colour scheme: the card containers
 (`#review-stage` on the review and study pages, each note-preview article) carry no `data-theme`

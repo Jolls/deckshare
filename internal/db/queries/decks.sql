@@ -1,11 +1,13 @@
 -- name: ListDecksForUser :many
 -- #190: is_shared drives the shared-vs-private icon on /decks/ -- a deck is shared once more
 -- than one user has a deck_access row on it (the owner's own row is auto-inserted on create).
+-- Ordered for deckTree (#230): names compare part by part, so Parent::Child follows Parent rather than
+-- "Parent 2", and one owner's decks stay together.
 SELECT d.*, (SELECT count(*) FROM cards c WHERE c.deck_id = d.id) AS card_count, da.can_edit_settings, da.can_edit_content,
        (SELECT count(*) FROM deck_access da2 WHERE da2.deck_id = d.id) > 1 AS is_shared
 FROM decks d
 JOIN deck_access da ON da.deck_id = d.id AND da.user_id = sqlc.arg(user_id) AND da.can_view
-ORDER BY d.name;
+ORDER BY split_part(d.name, '::', 1), d.owner_id, string_to_array(d.name, '::');
 
 -- name: GetDeckForUser :one
 -- can_study added for #223's per-note suspend control (deck.html), gated independently of

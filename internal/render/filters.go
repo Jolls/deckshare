@@ -128,6 +128,15 @@ func hintFilter(fieldName, value string) string {
 	return "<details><summary>" + html.EscapeString(fieldName) + "</summary>" + value + "</details>"
 }
 
+// typeGapRe matches what a typed answer reads as a gap: line breaks, block elements and audio.
+var typeGapRe = regexp.MustCompile(`(?i)<br\b[^>]*>|</?(?:div|p|li|ul|ol|tr|td|h[1-6])\b[^>]*>|\[sound:[^\]]*\]`)
+
+// typeExpected is the text a learner has to type for a field: one line, no markup or audio (#226).
+func typeExpected(value string) string {
+	text := html.UnescapeString(stripHTMLTags(typeGapRe.ReplaceAllString(value, " ")))
+	return strings.Join(strings.Fields(text), " ")
+}
+
 // typeFilter builds the {{type:Field}} placeholder (architecture.md §8's fourth bullet): no
 // HTML is emitted here at all, just an unguessable per-render token the caller splices a real
 // <input>/expected-answer widget into post-sanitisation (typeanswer.go). The token must actually
@@ -137,7 +146,7 @@ func typeFilter(fieldName, rawValue string, ctx *context) (string, error) {
 	if ctx.typeAnswer != nil {
 		return html.EscapeString("[duplicate type: " + fieldName + "]"), nil
 	}
-	expected := strings.TrimSpace(html.UnescapeString(stripHTMLTags(rawValue)))
+	expected := typeExpected(rawValue)
 	var buf [16]byte
 	if _, err := rand.Read(buf[:]); err != nil {
 		return "", fmt.Errorf("render: generating type-answer token: %w", err)

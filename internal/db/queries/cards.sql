@@ -92,3 +92,14 @@ DELETE FROM cards WHERE template_id = ANY(sqlc.arg(template_ids)::uuid[]);
 -- internal/http/notetypes.go's #89 structural-change confirmation preview.
 -- name: CountCardsForTemplates :one
 SELECT count(*) FROM cards WHERE template_id = ANY(sqlc.arg(template_ids)::uuid[]);
+
+-- The note behind each card whose note the user may edit, for the reviewer's Edit note link (#229). Same
+-- rule as GetNoteForContentEdit, which authorises the form the link opens: the note's own deck
+-- decides, and an imported note's cards can sit in other decks.
+-- name: ListEditableNotesForCards :many
+SELECT c.id AS card_id, n.id AS note_id
+FROM cards c
+JOIN notes n        ON n.id = c.note_id
+JOIN deck_access da ON da.deck_id = n.deck_id AND da.user_id = sqlc.arg(user_id)
+                   AND da.can_view AND da.can_edit_content
+WHERE c.id = ANY(sqlc.arg(card_ids)::uuid[]);
