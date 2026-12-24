@@ -24,6 +24,7 @@ erDiagram
     USERS ||--o{ USER_CARD_STATE : "has"
     USERS ||--o{ REVIEW_LOG : "generates"
     USERS ||--o{ USER_FSRS_PARAMS : "has"
+    USERS ||--o{ STUDY_DAY_GOALS : "earns"
 
     DECKS ||--o{ DECK_ACCESS : "shared via"
     DECKS ||--o{ NOTES : "contains"
@@ -54,6 +55,7 @@ erDiagram
         text color_scheme "auto | light | dark"
         text accent "azure | blue | indigo | purple | pink | red | orange | green"
         text last_seen_version "newest release notes seen; empty = never"
+        bool weekends_off "streak: weekends off"
         text avatar_sha256 FK "NULL = no avatar"
         timestamptz created_at
     }
@@ -195,6 +197,14 @@ erDiagram
         float8 desired_retention
         timestamptz optimised_at
         int review_count_at_fit
+    }
+
+    STUDY_DAY_GOALS {
+        uuid user_id PK,FK
+        date study_day PK "user's local study day"
+        bool deck_finished
+        bool all_decks_finished
+        bool extra_studied
     }
 
     MEDIA_BLOBS {

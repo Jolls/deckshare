@@ -2,6 +2,34 @@
 <h1>Stats</h1>
 <p>Your progress · as of {{.AsOf.Format "2006-01-02 15:04 MST"}}</p>
 
+{{with .Streak}}
+<section>
+    <h2>Streak</h2>
+    <div class="table-scroll">
+    <table>
+        <thead>
+            <tr><th>Current streak</th><th>Longest streak</th><th>Saves held</th></tr>
+        </thead>
+        <tbody>
+            <tr id="streak-row">
+                <td>{{.Current}}</td>
+                <td>{{.Longest}}</td>
+                <td>{{.Saves}}</td>
+            </tr>
+        </tbody>
+    </table>
+    </div>
+    <p><small>{{if .Pending}}Nothing answered yet today. {{end}}Streaks count the days you studied. Every 7 of them earns a save, and you can hold 2. A missed day uses one.</small></p>
+
+    <h3>Daily star, last 30 days</h3>
+    <ol class="star-history" role="list">
+        {{range .Stars}}<li>{{.SVG}}<small aria-hidden="true">{{.Date.Format "2 Jan"}}</small></li>
+        {{end}}
+    </ol>
+    <p><small>Points, clockwise from the top: any card, a new card, one deck finished for the day, all decks finished, and extra cards past a deck's daily limit.</small></p>
+</section>
+{{end}}
+
 <section>
     <h2>Overall</h2>
     <div class="table-scroll">

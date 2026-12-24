@@ -419,9 +419,12 @@ GROUP BY c.deck_id;
 -- the release-day gate (#242) -- so the counts agree with what /decks/{id}/review actually
 -- serves. Gating the fetch without gating the counts would have a paced deck advertise "300 new"
 -- while serving 20, which is the #101/#106 divergence repeated. Learning folds together state 1
--- (learning) and 3 (relearning); Due is state 2 (review).
+-- (learning) and 3 (relearning); Due is state 2 (review). unanswered_count is a never-answered
+-- card that has a row anyway, because it was buried, suspended or flagged first: ListDueCardsForStudy
+-- serves it uncapped, so newQueueCounts adds it to New and Left outside the daily limits (#336).
 -- name: CountQueueForDeck :one
 SELECT count(*) FILTER (WHERE ucs.user_id IS NULL)   AS new_count,
+       count(*) FILTER (WHERE ucs.state = 0)         AS unanswered_count,
        count(*) FILTER (WHERE ucs.state IN (1, 3))   AS learning_count,
        count(*) FILTER (WHERE ucs.state = 2)         AS due_count
 FROM cards c
@@ -490,6 +493,7 @@ WITH la AS (
 )
 SELECT c.deck_id                                     AS deck_id,
        count(*) FILTER (WHERE ucs.user_id IS NULL)   AS new_count,
+       count(*) FILTER (WHERE ucs.state = 0)         AS unanswered_count,
        count(*) FILTER (WHERE ucs.state IN (1, 3))   AS learning_count,
        count(*) FILTER (WHERE ucs.state = 2)         AS due_count
 FROM cards c

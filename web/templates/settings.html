@@ -50,8 +50,19 @@
 
         <label for="day_start_hour">Day start hour</label>
         <input type="number" id="day_start_hour" name="day_start_hour" min="0" max="23" value="{{.User.DayStartHour}}" required>
+        <small>Changing the timezone or day start hour re-sorts your past answers into days, which can change your streak.</small>
 
         <button type="submit">Update profile</button>
+    </form>
+</section>
+
+<section>
+    <h2>Streak</h2>
+    {{template "successMsg" .StreakSuccess}}
+    <form method="post" action="/settings/streak">
+        <label><input type="checkbox" name="weekends_off" value="1"{{if .User.WeekendsOff}} checked{{end}}> Weekends off</label>
+        <p><small>A missed Saturday or Sunday doesn't break your streak or use a save. Studying on a weekend still adds a day.</small></p>
+        <button type="submit">Update streak setting</button>
     </form>
 </section>
 

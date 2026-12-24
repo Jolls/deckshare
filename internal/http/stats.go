@@ -197,8 +197,14 @@ func registerStatsRoutes(mux *http.ServeMux, store db.Beginner, pages map[string
 			return
 		}
 
+		streak, err := loadStreak(ctx, q, user, window.LocalDate, progressWindowDays)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+
 		render(w, pages["stats"], http.StatusOK, map[string]any{
-			"User": user, "AsOf": n,
+			"User": user, "AsOf": n, "Streak": streak,
 			"Overall": statsRow{
 				RecallDisplay:   recallDisplay(&overallRecall),
 				PassRateDisplay: passRateDisplay(overallPasses, overallReviews),

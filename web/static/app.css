@@ -265,3 +265,43 @@ svg.chart {
     border-radius: 50%;
     vertical-align: middle;
 }
+
+/* Daily star (#336): inline SVG in currentColor, like svg.chart above, so it follows the accent and
+   colour scheme. Earned points are solid and the rest are outlines, so it doesn't rely on colour. */
+svg.star {
+    width: 2.5rem;
+    height: 2.5rem;
+    color: var(--pico-primary);
+}
+
+.streak {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin: 1rem 0;
+}
+
+.streak svg.star {
+    flex-shrink: 0;
+    width: 4rem;
+    height: 4rem;
+}
+
+.streak p {
+    margin: 0;
+}
+
+.star-history {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr));
+    gap: 0.5rem;
+    padding: 0;
+}
+
+.star-history li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin: 0;
+    list-style: none;
+}

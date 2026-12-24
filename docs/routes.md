@@ -54,7 +54,7 @@ contract for `POST /api/reviews/batch` is pinned down there in full and is not r
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/decks` | — | List decks reachable via `deck_access` |
+| GET | `/decks` | — | List decks reachable via `deck_access`, with the caller's streak and today's star (#336) |
 | GET | `/decks/new` | — | New-deck form |
 | POST | `/decks` | — | Create deck; creator gets a `deck_access` row with all seven flags true |
 | GET | `/decks/{id}` | `can_view` | Detail: notes list (with each note's assigned lesson), note/card counts, and — on a deck with a class calendar (#242) — the calendar view: each meeting's date, how many notes it holds, and whether it has unlocked on the viewer's own clock, plus the next-unlock line ("Lesson 4 unlocks Thursday, 9 October 2026") when material is still waiting behind the gate ([#243](https://github.com/Jolls/deckshare/issues/243)). Due counts deferred to step 7 (the reviewer) — they need `StudyDayStart`/`StudyDayEnd`, which don't exist yet, and there are no `user_card_state` rows at all before step 7 regardless |
@@ -140,7 +140,7 @@ duplicate the pseudocode.
 deck's `rev.order`/`priority` preset — `(group_bit, sort_key, cardId)` for the single-query
 modes, a pair of independent sub-cursors for `mixed` (§6, `internal/review/types.go`'s `Cursor`);
 server excludes cards already reviewed this study day (§6). **401 JSON**, not the usual `RequireUser` redirect, on no session — an XHR hitting a login-page redirect would silently lose the request. Optional query param `extraRounds` (int, default 0, clamped server-side to `maxExtraRounds` = 20, #172): grants that many additional full daily presets for this fetch ("Keep studying"), never changes what is stored |
-| POST | `/api/reviews/batch` | `can_view` + `can_study` | Grade. `{events:[{id,cardId,rating,reviewedAt,durationMs}]}` — exactly these fields, idempotent, returns `{results:[{id,cardId,status,after,preview}]}` per event (`status` ∈ `applied\|duplicate\|forbidden\|rejected`, always HTTP 200 once authenticated — a single bad event must not wedge the rest of the batch; `preview` = the four rating branches recomputed from `after`, display-only, so a card the client requeued in-session can be relabelled — absent on forbidden/rejected). Same 401-JSON auth posture as `/api/reviews/next`. See §6 for the full authorise/recompute/store sequence and the concurrency mechanisms. Optional query param `u` (uuid, #178): the acting account the client believes it is grading as — a mismatch against the session user answers **409** and writes nothing, an absent value is tolerated. Rejection-only; it can never cause or shape a write (§2.7) |
+| POST | `/api/reviews/batch` | `can_view` + `can_study` | Grade. `{events:[{id,cardId,rating,reviewedAt,durationMs}]}` — exactly these fields, idempotent, returns `{results:[{id,cardId,status,after,preview}]}` per event (`status` ∈ `applied\|duplicate\|forbidden\|rejected`, always HTTP 200 once authenticated — a single bad event must not wedge the rest of the batch; `preview` = the four rating branches recomputed from `after`, display-only, so a card the client requeued in-session can be relabelled — absent on forbidden/rejected). Same 401-JSON auth posture as `/api/reviews/next`. See §6 for the full authorise/recompute/store sequence and the concurrency mechanisms. Optional query param `u` (uuid, #178): the acting account the client believes it is grading as — a mismatch against the session user answers **409** and writes nothing, an absent value is tolerated. Rejection-only; it can never cause or shape a write (§2.7) After the grades commit, records any star points 3–5 they earned today (`study_day_goals`, #336); the request and response are unchanged, and a failure there is only logged. |
 | GET | `/static/{path...}` | public | Vendored htmx, Alpine, Pico CSS and the app's JS/CSS (`web/static/`, see its README for versions/licences) — no CDN dependency |
 
 ---
@@ -198,11 +198,12 @@ Full reasoning in docs/plans/261-learner-stats-page.md.
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/stats` | session | The caller's own Recall now (card-weighted mean over seen cards, `fsrs.Retrievability`, same fold as #87), Pass rate 30d / Reviews 30d (`review_log`, review-state answers) and Due (`CountQueueForUser`, so it equals the `/decks` Due column), overall and per deck, over the decks the caller holds `can_study` on. Two server-rendered inline-SVG charts, overall for the last 30 study days (the caller's `timezone` + `day_start_hour`): reviews per day (bars, empty days plot as 0) and pass rate per day (a day with no reviews has no point and breaks the line). Cards table (#228): New / Learning / Review / Relearning / Suspended, overall and per deck, each card counted once (Suspended wins; New includes a never-answered card that has a state-0 row). Third chart, Upcoming reviews (#228): non-suspended cards in states 1 to 3 by the study day they are due (or the day a bury ends, if later) for 30 study days from today, with everything due before today in one Overdue bar |
+| GET | `/stats` | session | The caller's own Recall now (card-weighted mean over seen cards, `fsrs.Retrievability`, same fold as #87), Pass rate 30d / Reviews 30d (`review_log`, review-state answers) and Due (`CountQueueForUser`, so it equals the `/decks` Due column), overall and per deck, over the decks the caller holds `can_study` on. Two server-rendered inline-SVG charts, overall for the last 30 study days (the caller's `timezone` + `day_start_hour`): reviews per day (bars, empty days plot as 0) and pass rate per day (a day with no reviews has no point and breaks the line). Cards table (#228): New / Learning / Review / Relearning / Suspended, overall and per deck, each card counted once (Suspended wins; New includes a never-answered card that has a state-0 row). Third chart, Upcoming reviews (#228): non-suspended cards in states 1 to 3 by the study day they are due (or the day a bury ends, if later) for 30 study days from today, with everything due before today in one Overdue bar. Plus current and longest streak, saves held and a 30-day star history (#336) |
 
 Adds no permission flag and no write route: every query takes the caller's `user_id`, joins
 `deck_access` on `can_view AND can_study`, and reads only that user's `user_card_state` /
-`review_log` rows. No client-side JS.
+`review_log` rows. No client-side JS. The streak queries are the exception to the `deck_access`
+join: they read the caller's own `review_log` alone, so losing a deck does not erase study days.
 
 ---
 
@@ -235,11 +236,12 @@ report against the right deck (#330).
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/settings` | session | Profile (display name, timezone, `day_start_hour`), appearance (colour scheme: Auto/Light/Dark; accent colour), password change, global FSRS default (`desired_retention` where `deck_id IS NULL`) |
+| GET | `/settings` | session | Profile (display name, timezone, `day_start_hour`), appearance (colour scheme: Auto/Light/Dark; accent colour), password change, global FSRS default (`desired_retention` where `deck_id IS NULL`), streak setting |
 | POST | `/settings` | session | Update profile |
 | POST | `/settings/password` | session | Change password |
 | POST | `/settings/fsrs` | session | Update the global `desired_retention` default |
 | POST | `/settings/appearance` | session | Set the caller's colour scheme (`users.color_scheme`: `auto`/`light`/`dark`, #268) and accent colour (`users.accent`, one of the eight listed on the page, #267) in one form. Writes only the caller's own row (id from the session, never the form); an unknown value of either 400s with nothing written. Rendered server-side as `data-theme` / `data-accent` on `<html>`, none for `auto` / `azure` |
+| POST | `/settings/streak` | session | Set "Weekends off" (`users.weekends_off`, #336). Writes only the caller's own row; an unchecked box posts nothing and means off |
 | POST | `/decks/{id}/settings/fsrs` | `can_study` | Per-deck override. Scoped to the caller, not the deck — `user_fsrs_params` keys on `(user_id, deck_id)`, so this is "my retention target for this deck," not a deck-wide setting an admin sets for everyone |
 | POST | `/settings/avatar` | session | Upload an avatar image (JPEG only, client resizes to ≤512px before sending; server independently caps size and decoded dimensions). Stored as a content-addressed blob (`media_blobs` + `users.avatar_sha256`, #176) — no `media_refs` row, since an avatar isn't deck-scoped media |
 | GET | `/settings/avatar` | session, self only | Serve the caller's own avatar bytes; 404 if none set. No cross-user visibility rule exists yet, so this doesn't reuse `GetMediaBlobForUser`'s `deck_access` gate |

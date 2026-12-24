@@ -7,9 +7,12 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.29] - 2026-12-24
+## [0.3.30] - 2026-12-24
 
 ### New features
+- Study streak: See how many days in a row you've studied, and fill a five-point star each day.
+  Every 7 days studied earns a save that covers a missed day, and you can take weekends off in
+  Settings.
 - Colour scheme and accent: Light, Dark or Auto, plus eight accent colours, under Appearance in
   Settings. Cards follow the scheme too.
 - Study progress bar: See how far through today's cards you are, in a single deck or in Study All.
@@ -24,6 +27,7 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Closed instances: Sign-ups can be turned off.
 
 ### Bug fixes
+- Left today: New cards you had buried or suspended are counted again once they come back.
 - Keep studying: Pressing it right after your last card no longer leaves you with a blank page.
 - SVG images: Decks that use `.svg` images, such as flag decks, now display them instead of a
   broken image, with no need to clear your browser's cache.

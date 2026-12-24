@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -82,7 +83,7 @@ func decodeNoteCursor(s string) (c noteCursor, ok bool) {
 	return noteCursor{sortKey: sortKey, id: id}, true
 }
 
-func registerNoteRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]*template.Template) {
+func registerNoteRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]*template.Template, now func() time.Time) {
 	mux.Handle("GET /decks/{deckId}/notes/new", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
 		deckID, ok := pathUUID(r, "deckId")
@@ -564,6 +565,8 @@ func registerNoteRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			notFoundPage(w, pages, user)
 			return
 		}
+		// Suspending the last card can leave the deck finished for the day (#336).
+		recordStudyGoals(r.Context(), store, user.ID, now(), nil, deckID)
 		http.Redirect(w, r, "/decks/"+deckID.String()+"#notes", http.StatusSeeOther)
 	})))
 }

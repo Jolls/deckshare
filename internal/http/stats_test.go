@@ -53,7 +53,7 @@ var (
 	statsTrRe  = regexp.MustCompile(`(?s)<tr[^>]*>(.*?)</tr>`)
 	statsTdRe  = regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
 	statsTagRe = regexp.MustCompile(`<[^>]+>`)
-	statsSvgRe = regexp.MustCompile(`(?s)<svg.*?</svg>`)
+	statsSvgRe = regexp.MustCompile(`(?s)<svg class="chart".*?</svg>`)
 )
 
 // statsCells returns the text of each <td> in the first <tr> containing marker. A deck row reads
@@ -369,6 +369,7 @@ func TestStatsTemplateRenders(t *testing.T) {
 		"ForecastChart": template.HTML(`<svg><rect class="bar overdue"></rect></svg>`),
 		"ReviewsChart":  template.HTML(`<svg><rect class="bar"></rect></svg>`),
 		"PassRateChart": template.HTML(`<svg><circle class="pt"></circle></svg>`),
+		"Streak":        streakView{Stars: []starDay{{Date: time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)}}},
 	})
 	if err != nil {
 		t.Fatalf("execute stats template: %v", err)
