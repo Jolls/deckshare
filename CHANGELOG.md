@@ -8,6 +8,14 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.28] - 2026-12-23
+
+### Added
+- `docs/deploy.md`: steps for moving an existing install from Postgres 18 to 19 (dump and restore).
+
+### Changed
+- CI runs against `postgres:19`, matching the compose files.
+
 ## [0.3.27] - 2026-12-23
 
 ### Added

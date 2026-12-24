@@ -45,6 +45,40 @@ the proxy's address range.
 Bump `DECKSHARE_VERSION`, then `docker compose pull && docker compose up -d`. Migrations are
 forward-only: to go back to an older image you restore a backup.
 
+### Moving from Postgres 18 to 19
+
+`compose.yaml` now runs Postgres 19, which refuses to start on a data directory created by 18.
+New installs need nothing. On an existing one, before replacing `compose.yaml`, stop the app and dump
+the database:
+
+```
+docker compose stop app
+docker compose exec -T db pg_dump -U deckshare deckshare > deckshare.sql
+tail -n 5 deckshare.sql   # must include "PostgreSQL database dump complete"
+```
+
+Set the old data directory aside (it stays in the `pgdata` volume), then stop Postgres:
+
+```
+docker compose stop db
+docker compose run --rm --no-deps --entrypoint mv db /var/lib/postgresql/18/docker /var/lib/postgresql/18/docker-old
+docker compose down
+```
+
+Switch to the new `compose.yaml` (or change `postgres:18` to `postgres:19`), then restore before
+starting the app:
+
+```
+docker compose pull
+docker compose up -d --wait db
+docker compose exec -T db psql -U deckshare -v ON_ERROR_STOP=1 --single-transaction deckshare < deckshare.sql
+docker compose up -d
+```
+
+To go back, run `docker compose down`, return to `postgres:18`, and move `docker-old` back to
+`docker` the same way. Anything saved since the switch is lost. Once you are happy with 19, the old
+directory can be deleted.
+
 ## 6. Back up
 
 State lives in two volumes: `pgdata` (Postgres) and `media` (uploaded and imported media).
