@@ -69,7 +69,7 @@
     {{else}}
     <input type="hidden" name="note_type_id" value="{{.NoteType.ID}}">
     {{end}}
-    <button type="button" hx-post="/notes/{{.Note.ID}}/preview"
+    <button type="button" hx-post="/notes/{{.Note.ID}}/preview" hx-trigger="click, load"
             hx-include="closest form" hx-target="#note-preview" hx-swap="innerHTML">Preview</button>
     <button type="submit">Save</button>
 </form>

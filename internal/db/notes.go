@@ -4,10 +4,14 @@ import (
 	"context"
 	"crypto/sha1" //nolint:gosec // Anki csum compatibility, not a security use of SHA-1
 	"encoding/binary"
+	"encoding/json"
+	"fmt"
 	"regexp"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/Jolls/deckshare/internal/render"
 )
 
 var htmlTagRe = regexp.MustCompile(`<[^>]*>`)
@@ -62,10 +66,10 @@ func UpdateNoteWithCards(ctx context.Context, tx pgx.Tx, userID, noteID, noteTyp
 }
 
 // MoveNote changes a note's deck, re-syncing owner_id to the target deck's owner and moving any
-// of the note's cards that were filed in its old home deck along with it. Must be called inside
-// a transaction it does not own; the caller commits. Returns pgx.ErrNoRows when the caller lacks
-// can_view + can_edit_content on either the source or the target deck -- the two cases are
-// deliberately indistinguishable.
+// of the note's cards that were filed in its old home deck along with it, plus refs for the media
+// it uses. Must be called inside a transaction it does not own; the caller commits. Returns
+// pgx.ErrNoRows when the caller lacks can_view + can_edit_content on either the source or the
+// target deck -- the two cases are deliberately indistinguishable.
 func MoveNote(ctx context.Context, tx pgx.Tx, userID, noteID, targetDeckID pgtype.UUID) error {
 	q := New(tx)
 	note, err := q.LockNoteForContentEdit(ctx, LockNoteForContentEditParams{
@@ -96,5 +100,40 @@ func MoveNote(ctx context.Context, tx pgx.Tx, userID, noteID, targetDeckID pgtyp
 	}); err != nil {
 		return err
 	}
-	return nil
+	return copyNoteMediaRefs(ctx, q, note, targetDeckID)
+}
+
+// copyNoteMediaRefs gives targetDeckID a media_refs row for each file note's fields or templates
+// reference. Media resolves per deck, so without this a moved note's images break. note is the row
+// as it was before the move: its DeckID is the source deck.
+func copyNoteMediaRefs(ctx context.Context, q *Queries, note Note, targetDeckID pgtype.UUID) error {
+	var values []string
+	if err := json.Unmarshal(note.Fields, &values); err != nil {
+		return fmt.Errorf("db: unmarshal fields of note %s: %w", note.ID.String(), err)
+	}
+	fieldRows, err := q.ListFieldsForNoteType(ctx, note.NoteTypeID)
+	if err != nil {
+		return err
+	}
+	templateRows, err := q.ListTemplatesForNoteType(ctx, note.NoteTypeID)
+	if err != nil {
+		return err
+	}
+
+	fields := make([]render.Field, len(values))
+	for i, v := range values {
+		fields[i].Value = v
+		if i < len(fieldRows) {
+			fields[i].Name = fieldRows[i].Name
+		}
+	}
+	templates := make([]render.Template, len(templateRows))
+	for i, t := range templateRows {
+		templates[i] = render.Template{Name: t.Name, Qfmt: t.Qfmt, Afmt: t.Afmt}
+	}
+	return q.CopyMediaRefs(ctx, CopyMediaRefsParams{
+		TargetDeckID: targetDeckID,
+		SourceDeckID: note.DeckID,
+		Filenames:    render.MediaFilenames(fields, templates),
+	})
 }

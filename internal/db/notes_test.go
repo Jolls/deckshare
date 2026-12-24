@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -239,6 +241,63 @@ func TestMoveNote_UpdatesOwnerAndCards(t *testing.T) {
 	}
 	if cardDeckID != d2 {
 		t.Errorf("card.deck_id = %v, want %v", cardDeckID, d2)
+	}
+}
+
+// Media resolves per deck, so a moved note needs refs in its new deck -- but only for the files it
+// uses, since a ref makes the blob visible to everyone on that deck.
+func TestMoveNote_CopiesOnlyReferencedMedia(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+
+	owner := mustUser(t, tx)
+	d1 := mustDeck(t, tx, owner)
+	d2 := mustDeck(t, tx, owner)
+	mustDeckAccess(t, tx, d1, owner, fullAccess())
+	mustDeckAccess(t, tx, d2, owner, fullAccess())
+	noteType := mustNoteType(t, tx, owner)
+	for i, name := range []string{"Front", "Back", "Image"} {
+		mustField(t, tx, noteType, i, name)
+	}
+	template := mustTemplate(t, tx, noteType, 0)
+	note := mustNote(t, tx, owner, noteType, d1)
+	if _, err := tx.Exec(ctx, `UPDATE notes SET fields = $1 WHERE id = $2`,
+		[]byte(`["<img src=\"flag.svg\" />", "<img src=\"my map.png\"><img src=\"taken.png\"><img src=\"caf%E9.jpg\"><img src=\"%00.jpg\">", "photo.jpg"]`), note); err != nil {
+		t.Fatalf("set fields: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE templates SET qfmt = '{{Front}}<img src="_logo.png"><img src="{{Image}}">' WHERE id = $1`, template); err != nil {
+		t.Fatalf("set qfmt: %v", err)
+	}
+
+	shas := map[string]string{}
+	for _, name := range []string{"flag.svg", "my map.png", "_logo.png", "photo.jpg", "taken.png", "unrelated.png"} {
+		shas[name] = fmt.Sprintf("%064d", nextSeq())
+		mustMediaBlob(t, tx, shas[name])
+		mustMediaRef(t, tx, d1, name, shas[name])
+	}
+	// d2 already has its own taken.png: first-seen wins, so the move must not replace it.
+	existing := fmt.Sprintf("%064d", nextSeq())
+	mustMediaBlob(t, tx, existing)
+	mustMediaRef(t, tx, d2, "taken.png", existing)
+
+	if err := MoveNote(ctx, tx, owner, note, d2); err != nil {
+		t.Fatalf("MoveNote: %v", err)
+	}
+
+	refs, err := New(tx).ListMediaRefsForDeck(ctx, d2)
+	if err != nil {
+		t.Fatalf("ListMediaRefsForDeck: %v", err)
+	}
+	got := map[string]string{}
+	for _, r := range refs {
+		got[r.Filename] = r.Sha256
+	}
+	want := map[string]string{
+		"flag.svg": shas["flag.svg"], "my map.png": shas["my map.png"], "_logo.png": shas["_logo.png"],
+		"photo.jpg": shas["photo.jpg"], "taken.png": existing,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("target deck media_refs = %v, want %v", got, want)
 	}
 }
 
