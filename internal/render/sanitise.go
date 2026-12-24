@@ -156,5 +156,5 @@ var cardPolicy = sync.OnceValue(func() *bluemonday.Policy {
 // {{type:Field}} answer widget with it, which is exactly the conflation architecture.md §8 warns
 // against.
 func sanitiseCardHTML(raw string) string {
-	return cardPolicy().Sanitize(raw)
+	return cardPolicy().Sanitize(encodeLocalImgSrcs(raw))
 }

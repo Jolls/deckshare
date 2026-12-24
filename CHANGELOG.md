@@ -8,6 +8,20 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.25] - 2026-12-23
+
+### Changed
+- The edit-note page loads its preview on open, so a note's images show without clicking Preview.
+
+### Fixed
+- Images whose filename contains a space, a literal `%` or non-ASCII characters resolve again: the
+  sanitiser dropped or percent-encoded the `src`, so it never matched `media_refs`.
+- Moving a note to another deck copies `media_refs` for the files its fields and templates use, so
+  its images no longer break.
+- Media URLs carry a serving version (`/media/{sha256}?v=2`), so browsers holding the pre-0.3.23
+  immutable `application/octet-stream` response for an SVG fetch it again
+  ([#309](https://github.com/Jolls/deckshare/issues/309)).
+
 ## [0.3.24] - 2026-11-18
 
 ### Changed

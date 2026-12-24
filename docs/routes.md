@@ -282,7 +282,7 @@ paste, synchronous, capped at `maxAIImportNotes` — the same "no job queue for 
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/media/{sha256}` | `can_view` (of a deck referencing it) | Serve a blob from the content-addressed filesystem store; long-lived cache headers, since the address is the hash |
+| GET | `/media/{sha256}` | `can_view` (of a deck referencing it) | Serve a blob from the content-addressed filesystem store; long-lived cache headers, since the address is the hash. Rendered cards add `?v=N`, bumped when serving headers change so cached responses are refetched ([#309](https://github.com/Jolls/deckshare/issues/309)) |
 
 ---
 

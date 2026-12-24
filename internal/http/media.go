@@ -66,7 +66,8 @@ const (
 // exception, passed through only together with svgMediaCSP (see registerMediaRoutes).
 // detectMediaMime (internal/apkg/dbwrite.go) still records the real type; this is a presentation
 // decision made fresh on every response, not a data correction, so it also covers blobs imported
-// before this allowlist existed.
+// before this allowlist existed. Responses are cached as immutable, so a change here must also bump
+// mediaURLVersion (internal/render/media.go) to reach browsers holding the old one.
 func mediaContentType(stored string) string {
 	base, _, err := mime.ParseMediaType(stored)
 	if err != nil || (!safeMediaContentTypes[base] && base != svgMediaContentType) {

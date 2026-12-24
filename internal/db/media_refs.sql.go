@@ -11,6 +11,30 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const copyMediaRefs = `-- name: CopyMediaRefs :exec
+INSERT INTO media_refs (deck_id, filename, sha256)
+SELECT $1::uuid, mr.filename, mr.sha256
+FROM media_refs mr
+WHERE mr.deck_id = $2 AND mr.filename = ANY($3::text[])
+ON CONFLICT (deck_id, filename) DO NOTHING
+`
+
+type CopyMediaRefsParams struct {
+	TargetDeckID pgtype.UUID
+	SourceDeckID pgtype.UUID
+	Filenames    []string
+}
+
+// No deck_access join (CLAUDE.md §9): the caller (MoveNote) has already authorised content edit on
+// both decks in the same transaction. filenames must be only what the moved note references --
+// a ref makes its blob visible to everyone on the target deck, so copying all of the source deck's
+// refs would expose media the move never touched. A name the target deck already has keeps its
+// existing ref, the same first-seen-wins policy as CreateMediaRef.
+func (q *Queries) CopyMediaRefs(ctx context.Context, arg CopyMediaRefsParams) error {
+	_, err := q.db.Exec(ctx, copyMediaRefs, arg.TargetDeckID, arg.SourceDeckID, arg.Filenames)
+	return err
+}
+
 const createMediaRef = `-- name: CreateMediaRef :exec
 INSERT INTO media_refs (deck_id, filename, sha256) VALUES ($1, $2, $3)
 ON CONFLICT (deck_id, filename) DO NOTHING
