@@ -153,7 +153,7 @@ func DecodeCursor(s string) (Cursor, error) {
 	if !ok {
 		return Cursor{}, fmt.Errorf("%w: missing group-bit separator", ErrMalformedCursor)
 	}
-	groupBit, err := strconv.Atoi(groupBitPart)
+	groupBit, err := strconv.ParseInt(groupBitPart, 10, 32)
 	if err != nil {
 		return Cursor{}, fmt.Errorf("%w: %v", ErrMalformedCursor, err)
 	}
