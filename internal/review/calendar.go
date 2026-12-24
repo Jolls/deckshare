@@ -165,7 +165,7 @@ func (p deckPreset) calendar() Calendar {
 func NewCalendar(startDate string, weekdays []string, skip string) (Calendar, error) {
 	w := calendarWire{StartDate: startDate}
 	for _, raw := range weekdays {
-		day, err := strconv.Atoi(strings.TrimSpace(raw))
+		day, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 32)
 		if err != nil {
 			return Calendar{}, ErrInvalidCalendar
 		}

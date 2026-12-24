@@ -324,7 +324,7 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 		}
 		newPerDay := pgtype.Int4{} // absent or empty -> leave preset untouched
 		if raw := strings.TrimSpace(r.PostForm.Get("new_per_day")); raw != "" {
-			v, err := strconv.Atoi(raw)
+			v, err := strconv.ParseInt(raw, 10, 32)
 			if err != nil || v < 0 || int32(v) > review.MaxNewPerDay {
 				badRequest(w)
 				return
@@ -333,7 +333,7 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 		}
 		revPerDay := pgtype.Int4{} // absent or empty -> leave preset untouched
 		if raw := strings.TrimSpace(r.PostForm.Get("rev_per_day")); raw != "" {
-			v, err := strconv.Atoi(raw)
+			v, err := strconv.ParseInt(raw, 10, 32)
 			if err != nil || v < 0 || int32(v) > review.MaxRevPerDay {
 				badRequest(w)
 				return
@@ -358,7 +358,7 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 		}
 		dueLookAheadMinutes := pgtype.Int4{} // absent or empty -> leave preset untouched
 		if raw := strings.TrimSpace(r.PostForm.Get("due_look_ahead_minutes")); raw != "" {
-			v, err := strconv.Atoi(raw)
+			v, err := strconv.ParseInt(raw, 10, 32)
 			if err != nil || v < 0 || int32(v) > review.MaxDueLookAheadMinutes {
 				badRequest(w)
 				return

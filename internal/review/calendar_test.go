@@ -216,6 +216,7 @@ func TestNewCalendar(t *testing.T) {
 		{"no meeting weekdays", "2026-09-08", nil, ""},
 		{"weekday out of range", "2026-09-08", []string{"8"}, ""},
 		{"non-numeric weekday", "2026-09-08", []string{"Tue"}, ""},
+		{"weekday that wraps to 1 in int32", "2026-09-08", []string{"4294967297"}, ""},
 		{"unparseable skip date", "2026-09-08", []string{"2"}, "Thanksgiving"},
 	}
 	for _, tt := range bad {

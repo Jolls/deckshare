@@ -275,7 +275,7 @@ func TestDeckEditRoute_NewPerDay(t *testing.T) {
 		}
 	})
 
-	for _, v := range []string{"abc", "-1", "10000"} {
+	for _, v := range []string{"abc", "-1", "10000", "3000000000", "4294967301"} {
 		t.Run("rejects new_per_day="+v, func(t *testing.T) {
 			w := doRequest(handler, "POST", deckPath+"/edit", "name=My Deck&description=&new_per_day="+v, cookie, "http://example.com")
 			if w.Code != http.StatusBadRequest {
@@ -322,7 +322,7 @@ func TestDeckEditRoute_RevPerDay(t *testing.T) {
 		}
 	})
 
-	for _, v := range []string{"abc", "-1", "10000"} {
+	for _, v := range []string{"abc", "-1", "10000", "3000000000", "4294967301"} {
 		t.Run("rejects rev_per_day="+v, func(t *testing.T) {
 			w := doRequest(handler, "POST", deckPath+"/edit", "name=My Deck&description=&rev_per_day="+v, cookie, "http://example.com")
 			if w.Code != http.StatusBadRequest {
@@ -380,7 +380,7 @@ func TestDeckEditRoute_DueLookAheadMinutes(t *testing.T) {
 		}
 	})
 
-	for _, v := range []string{"abc", "-1", "1441"} {
+	for _, v := range []string{"abc", "-1", "1441", "3000000000", "4294967301"} {
 		t.Run("rejects due_look_ahead_minutes="+v, func(t *testing.T) {
 			w := doRequest(handler, "POST", deckPath+"/edit", "name=My Deck&description=&due_look_ahead_minutes="+v, cookie, "http://example.com")
 			if w.Code != http.StatusBadRequest {
