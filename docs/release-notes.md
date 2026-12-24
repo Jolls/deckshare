@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.30] - 2026-12-24
+## [0.3.31] - 2026-12-24
 
 ### New features
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
@@ -28,6 +28,12 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 
 ### Bug fixes
 - Left today: New cards you had buried or suspended are counted again once they come back.
+- Daily limit: A study session now stops at the deck's daily limit instead of running past it.
+  Learning cards still come on top.
+- Set-aside new cards: A new card you buried, suspended or marked before answering it now follows
+  the deck's new-card limit and lesson dates when it comes back.
+- Recall: Cards you haven't answered yet no longer lower the Recall figure on the Stats page and the
+  instructor dashboard.
 - Keep studying: Pressing it right after your last card no longer leaves you with a blank page.
 - SVG images: Decks that use `.svg` images, such as flag decks, now display them instead of a
   broken image, with no need to clear your browser's cache.

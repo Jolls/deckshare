@@ -13,9 +13,8 @@ const (
 
 // Priority is the per-deck review prioritization (#118, decks.preset top-level "priority"): which
 // side of the new/due split gets filled first when the deck's combined daily total (rev.perDay,
-// #115) binds, with the other side backfilling the remainder. "mixed" leaves the two sides
-// independently capped with no cross-awareness, truncated to the total (see PriorityAllocate,
-// BuildBatch). Not an ordering setting -- rev.order already owns sort order within due cards.
+// #115) binds, with the other side backfilling the remainder. "mixed" shares the total between the
+// two sides instead (see FetchAllowances). Not an ordering setting -- rev.order already owns sort order within due cards.
 type Priority string
 
 const (

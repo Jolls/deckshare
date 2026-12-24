@@ -456,8 +456,8 @@ func TestBuildBatch_RevCapHoldsAcrossRefills(t *testing.T) {
 // over from a prior day (last_review before today, so it isn't excluded as "already touched
 // today") must still be served once the day's combined total is fully spent by a due card --
 // learning/relearning cards are never subject to the daily-limit system (#101/#115/#118 doc
-// comments on ListDueCardsForStudy). BuildBatch's effectiveLimit<=0 short-circuit used to skip
-// the query entirely once the total hit zero, silently dropping cards exactly like this one.
+// comments on ListDueCardsForStudy). BuildBatch once skipped the query entirely when the total hit
+// zero, silently dropping cards exactly like this one.
 func TestBuildBatch_LearningCardSurvivesSpentTotal(t *testing.T) {
 	tx := beginTx(t)
 	ctx := context.Background()
@@ -495,12 +495,9 @@ func TestBuildBatch_LearningCardSurvivesSpentTotal(t *testing.T) {
 }
 
 // TestBuildBatch_TotalExhaustionEdgeCase (#118): the day's combined total lands exactly on a page
-// boundary (5 due cards, rev.perDay=5, page limit 5 -- effectiveLimit clamps to exactly 5, the
-// same as the page size). The first fetch cannot yet tell the difference between "exactly used up
-// the day" and "there might be more" (len(rows) == effectiveLimit == pageLimit), so Exhausted is
-// false there; grading all 5 must not leave a phantom refill -- the very next fetch has to
-// short-circuit on effectiveLimit <= 0 (BuildBatch's own guard) rather than issue a LIMIT 0 query
-// and misread len(rows) < effectiveLimit as 0 < 0 = false.
+// boundary (5 due cards, rev.perDay=5, page limit 5), so the first fetch comes back full and cannot
+// report Exhausted. Grading all 5 must not leave a phantom refill: the next fetch serves nothing and
+// reports Exhausted.
 func TestBuildBatch_TotalExhaustionEdgeCase(t *testing.T) {
 	tx := beginTx(t)
 	ctx := context.Background()
@@ -886,10 +883,8 @@ func TestBuildBatch_PriorityNewBackfillsDue(t *testing.T) {
 		t.Errorf("got %d due cards, want 9 (backfilling the remaining total)", dueCount)
 	}
 
-	// Cross-check against PriorityAllocate: BuildBatch's SQL-side backfill (effectiveLimit +
-	// priority ordering + per-side cutoffs) and PriorityAllocate's Go-side formula (used by
-	// LeftToStudy) are two independent implementations of the same allocation policy, so nothing
-	// else catches them drifting apart. wantNew/wantDue use the same inputs BuildBatch was
+	// Cross-check against PriorityAllocate: the cards the SQL cutoffs actually serve must match
+	// the Go-side formula behind "Left today". wantNew/wantDue use the same inputs BuildBatch was
 	// called with -- nothing has been graded, so newRemaining/totalRemaining still equal
 	// newPerDay/revPerDay, and newAvailable/dueAvailable are exactly what was seeded.
 	wantNew, wantDue := PriorityAllocate(PriorityNew, 1, 10, int64(len(extra)-len(dueCards))+1, int64(len(dueCards)))

@@ -42,6 +42,7 @@ type Batch struct {
 	Cards     []Card
 	Cursor    string // opaque; "" when Exhausted
 	Exhausted bool
+	Left      int64 // cards still to study today, this batch's included ("Left today", #331)
 }
 
 // queueRow is the common shape BuildBatch's two source shapes -- ListDueCardsForStudyRow (the
@@ -150,8 +151,8 @@ func hashSeedFor(userID pgtype.UUID, window StudyDay) string {
 // logged today (#101). New and review-state cards together share one combined daily total, the
 // deck's preset rev/perDay minus new+due consumption already logged today (#118, formerly an
 // independent due-only cap, #115); priority decides which side fills that shared total first when
-// it binds, the other side backfilling the rest -- see effectiveLimit below and PriorityAllocate's
-// doc comment. Learning/relearning cards are never capped. s is the deck's settings, parsed
+// it binds, the other side backfilling the rest -- see FetchAllowances. limit is only the page size.
+// Learning/relearning cards are never capped. s is the deck's settings, parsed
 // from decks.preset once (#248): s.Order and s.Priority are its rev/order (#116) and priority
 // (#118); s.Priority == PriorityMixed branches to the two-query interleave path, everything else
 // to the single query. s.LookAheadMinutes is its due/lookAheadMinutes (#154): widens the due<=now
@@ -192,42 +193,40 @@ func BuildBatch(ctx context.Context, store db.DBTX, p fsrs.Params, userID, deckI
 		return Batch{}, fmt.Errorf("review: count reviewed today: %w", err)
 	}
 
-	effectiveNewPerDay := s.NewPerDay + extraRounds*s.NewPerDay
-	effectiveRevPerDay := s.RevPerDay + extraRounds*s.RevPerDay
-
-	newRemaining := NewRemaining(effectiveNewPerDay, introduced)
-	totalRemaining := RevRemaining(effectiveRevPerDay, introduced+reviewed)
-
-	// effectiveLimit is the day's remaining combined budget, not just the page size -- once it
-	// binds tighter than the page limit, this fetch (and the query's own priority-driven
-	// ordering + per-side cutoffs below) is what actually performs the backfill: the priority
-	// side sorts first and is cut off at totalRemaining, so LIMIT effectiveLimit naturally
-	// spills whatever's left of the total into the other side.
-	//
-	// Once the total is fully spent, new and due rows must both be excluded -- forcing
-	// newRemaining to 0 here too, since new introductions draw on the same shared total -- but
-	// the query still has to run at the full page size, uncapped by the (now zero) budget:
-	// learning/relearning cards are never subject to the daily-limit system (#101/#115/#118),
-	// and clamping effectiveLimit to 0 here would silently stop them from ever resurfacing for
-	// the rest of the study day, since the query would never even run to find them.
-	effectiveLimit := limit
-	if totalRemaining <= 0 {
-		newRemaining = 0
-	} else {
-		effectiveLimit = min(limit, totalRemaining)
+	queue, err := q.CountQueueForDeck(ctx, db.CountQueueForDeckParams{
+		UserID:           userID,
+		DeckID:           deckID,
+		StudyDayStart:    pgtype.Timestamptz{Time: window.Start, Valid: true},
+		Now:              pgtype.Timestamptz{Time: now, Valid: true},
+		LookAheadMinutes: s.LookAheadMinutes,
+		CurrentClassDay:  s.ClassDay,
+	})
+	if err != nil {
+		return Batch{}, fmt.Errorf("review: count queue: %w", err)
 	}
 
+	s.NewPerDay += extraRounds * s.NewPerDay
+	s.RevPerDay += extraRounds * s.RevPerDay
+	newAllowance, dueAllowance, shares := FetchAllowances(s, cur.Shares, introduced, reviewed, queue.NewCount, queue.DueCount)
+	cur.Shares = shares
+
+	var batch Batch
 	if s.Priority == PriorityMixed {
-		return buildMixedBatch(ctx, q, p, userID, deckID, deckName, window, s.Order, newRemaining, totalRemaining, cur, effectiveLimit, now, s.LookAheadMinutes, s.ClassDay)
+		batch, err = buildMixedBatch(ctx, q, p, userID, deckID, deckName, window, s.Order, newAllowance, dueAllowance, cur, limit, now, s.LookAheadMinutes, s.ClassDay)
+	} else {
+		batch, err = buildSingleBatch(ctx, q, p, userID, deckID, deckName, window, s.Order, s.Priority, newAllowance, dueAllowance, cur, limit, now, s.LookAheadMinutes, s.ClassDay)
 	}
-	return buildSingleBatch(ctx, q, p, userID, deckID, deckName, window, s.Order, s.Priority, newRemaining, totalRemaining, cur, effectiveLimit, now, s.LookAheadMinutes, s.ClassDay)
+	if err != nil {
+		return Batch{}, err
+	}
+	batch.Left = int64(newAllowance) + int64(dueAllowance) + queue.LearningCount
+	return batch, nil
 }
 
 // buildSingleBatch is BuildBatch's path for every priority mode except "mixed": one keyset query,
-// one combined (sort_key, card_id) cursor (#116 doc comment on ListDueCardsForStudy). limit here
-// is already BuildBatch's effectiveLimit (page size clamped to the day's remaining total).
+// one combined (sort_key, card_id) cursor (#116 doc comment on ListDueCardsForStudy).
 func buildSingleBatch(ctx context.Context, q *db.Queries, p fsrs.Params, userID, deckID pgtype.UUID,
-	deckName string, window StudyDay, order RevOrder, priority Priority, newRemaining, totalRemaining int32,
+	deckName string, window StudyDay, order RevOrder, priority Priority, newAllowance, dueAllowance int32,
 	cur Cursor, limit int32, now time.Time, lookAheadMinutes, classDay int32) (Batch, error) {
 	rows, err := q.ListDueCardsForStudy(ctx, db.ListDueCardsForStudyParams{
 		Priority:         string(priority),
@@ -239,8 +238,8 @@ func buildSingleBatch(ctx context.Context, q *db.Queries, p fsrs.Params, userID,
 		Now:              pgtype.Timestamptz{Time: now, Valid: true},
 		LookAheadMinutes: lookAheadMinutes,
 		CurrentClassDay:  classDay,
-		RevRemaining:     totalRemaining,
-		NewRemaining:     newRemaining,
+		RevRemaining:     dueAllowance,
+		NewRemaining:     newAllowance,
 		CursorGroupBit:   cur.groupBitArg(),
 		CursorKey:        cur.keyArg(),
 		CursorCardID:     cur.cardIDArg(),
@@ -275,15 +274,13 @@ func buildSingleBatch(ctx context.Context, q *db.Queries, p fsrs.Params, userID,
 }
 
 // buildMixedBatch is BuildBatch's path for priority == PriorityMixed (#116, #118): two independent
-// keyset fetches, each capped at limit (BuildBatch's effectiveLimit -- page size clamped to the
-// day's remaining combined total), interleaved by their fetched counts (not a cross-fetch running
-// total -- see interleave's doc comment) into up to limit cards, which is what makes "mixed"
-// truncate to the day's total the same way the single-query priority modes do. Exhausted only once
+// keyset fetches, each capped at limit, interleaved by their fetched counts (not a cross-fetch
+// running total -- see interleave's doc comment) into up to limit cards. Exhausted only once
 // both sub-fetches come back undersized relative to limit. A source that contributed zero picks
 // this round keeps its incoming sub-cursor position unchanged (carryRevCursor/carryNewCursor)
 // rather than resetting to start, since nothing about it was consumed.
 func buildMixedBatch(ctx context.Context, q *db.Queries, p fsrs.Params, userID, deckID pgtype.UUID,
-	deckName string, window StudyDay, order RevOrder, newRemaining, totalRemaining int32,
+	deckName string, window StudyDay, order RevOrder, newAllowance, dueAllowance int32,
 	cur Cursor, limit int32, now time.Time, lookAheadMinutes, classDay int32) (Batch, error) {
 	hashSeed := hashSeedFor(userID, window)
 
@@ -295,7 +292,7 @@ func buildMixedBatch(ctx context.Context, q *db.Queries, p fsrs.Params, userID, 
 		StudyDayStart:    pgtype.Timestamptz{Time: window.Start, Valid: true},
 		Now:              pgtype.Timestamptz{Time: now, Valid: true},
 		LookAheadMinutes: lookAheadMinutes,
-		RevRemaining:     totalRemaining,
+		RevRemaining:     dueAllowance,
 		CursorKey:        cur.revKeyArg(),
 		CursorCardID:     cur.revCardIDArg(),
 		BatchSize:        limit,
@@ -307,8 +304,9 @@ func buildMixedBatch(ctx context.Context, q *db.Queries, p fsrs.Params, userID, 
 	newRows, err := q.ListNewCardsForStudy(ctx, db.ListNewCardsForStudyParams{
 		UserID:          userID,
 		DeckID:          deckID,
+		StudyDayStart:   pgtype.Timestamptz{Time: window.Start, Valid: true},
 		CurrentClassDay: classDay,
-		NewRemaining:    newRemaining,
+		NewRemaining:    newAllowance,
 		CursorKey:       cur.newKeyArg(),
 		CursorCardID:    cur.newCardIDArg(),
 		BatchSize:       limit,
@@ -351,7 +349,7 @@ func buildMixedBatch(ctx context.Context, q *db.Queries, p fsrs.Params, userID, 
 	batch.Cards = cards
 
 	if !batch.Exhausted {
-		next := Cursor{Mixed: true}
+		next := Cursor{Mixed: true, Shares: cur.Shares}
 		if revTaken > 0 {
 			last := reviewRows[revTaken-1]
 			next.RevKey, next.RevCardID = last.SortKey, last.CardID

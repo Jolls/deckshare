@@ -470,3 +470,57 @@ func TestFoldStudentProgress_RecallIsMeanRetrievability(t *testing.T) {
 	}
 	t.Fatalf("student not in roster: %+v", students)
 }
+
+// A card set aside before its first answer has a state-0 row but has never been seen: it belongs in
+// New, not Seen, and must not pull Recall down (#338).
+func TestListStudentProgressForDeck_UnansweredRowIsNew(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
+	f := newDeckFixture(t, now, 3)
+	cards := lookupCardIDs(t, ctx, f.tx, f.deckID)
+	f.seedReviewState(t, cards[0], now.Add(time.Hour), now.Add(-24*time.Hour))
+
+	q := db.New(f.tx)
+	progress := func() studentProgressRow {
+		t.Helper()
+		rows, err := q.ListStudentProgressForDeck(ctx, db.ListStudentProgressForDeckParams{
+			DeckID: pgUUID(t, f.deckID), Now: pgtype.Timestamptz{Time: now, Valid: true},
+			WindowDays: progressWindowDays, LimitCount: progressPageSize,
+		})
+		if err != nil {
+			t.Fatalf("ListStudentProgressForDeck: %v", err)
+		}
+		students, _, err := foldStudentProgress(ctx, q, pgUUID(t, f.deckID), now, rows)
+		if err != nil {
+			t.Fatalf("foldStudentProgress: %v", err)
+		}
+		if len(students) != 1 {
+			t.Fatalf("got %d students, want 1", len(students))
+		}
+		return students[0]
+	}
+	statsRecallCards := func() int {
+		t.Helper()
+		states, err := q.ListStatsCardStateForUser(ctx, pgUUID(t, f.userID))
+		if err != nil {
+			t.Fatalf("ListStatsCardStateForUser: %v", err)
+		}
+		return len(states)
+	}
+
+	before := progress()
+	if _, err := f.tx.Exec(ctx, `INSERT INTO user_card_state (user_id, card_id, due, suspended) VALUES ($1, $2, $3, true)`,
+		f.userID, cards[1], now); err != nil {
+		t.Fatalf("seed suspended unanswered card: %v", err)
+	}
+	after := progress()
+	if after.Seen != 1 || after.New != 2 {
+		t.Errorf("Seen/New = %d/%d, want 1/2", after.Seen, after.New)
+	}
+	if after.RecallDisplay != before.RecallDisplay {
+		t.Errorf("Recall went from %s to %s, want no change", before.RecallDisplay, after.RecallDisplay)
+	}
+	if n := statsRecallCards(); n != 1 {
+		t.Errorf("stats page averages Recall over %d cards, want 1", n)
+	}
+}

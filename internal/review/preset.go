@@ -145,31 +145,22 @@ func RevRemaining(perDay int32, studiedToday int64) int32 {
 }
 
 // PriorityAllocate splits totalRemaining (RevRemaining's return value) between new and due cards
-// for the current fetch, per the deck's priority mode (#118). newCeiling is NewRemaining's return
+// for the two modes that fill one side first (#118); FetchAllowances shares mixed out itself. newCeiling is NewRemaining's return
 // value -- new cards are never allowed past it regardless of priority. newAvailable/dueAvailable
 // are the actual eligible counts (e.g. CountQueueForDeck), so a scarce side never over-reports its
 // allowance.
 //
-// due/new: fill the priority side first up to totalRemaining (bounded by its own ceiling/
-// availability), the other side backfills whatever's left of totalRemaining -- so the two
-// allowances never sum past totalRemaining. mixed: each side capped independently with no
-// cross-awareness -- #115's own spec for "no priority" is "whatever the merge produces, simply
-// truncated to the total" -- so their sum can exceed totalRemaining; LeftToStudy, the only
-// caller, clamps the sum itself rather than this function doing it, since BuildBatch's actual
-// fetch path (effectiveLimit + interleave) truncates independently and doesn't call this
-// function at all.
+// The priority side is filled first up to totalRemaining (bounded by its own ceiling/availability),
+// and the other side backfills whatever's left of it -- so the two allowances never sum past
+// totalRemaining.
 func PriorityAllocate(priority Priority, newCeiling, totalRemaining int32, newAvailable, dueAvailable int64) (newAllowance, dueAllowance int32) {
 	ceiling, total := int64(newCeiling), int64(totalRemaining)
-	switch priority {
-	case PriorityNew:
+	if priority == PriorityNew {
 		newAllowance = int32(min(ceiling, newAvailable, total))
 		dueAllowance = int32(min(total-int64(newAllowance), dueAvailable))
-	case PriorityDue:
+	} else {
 		dueAllowance = int32(min(total, dueAvailable))
 		newAllowance = int32(min(ceiling, total-int64(dueAllowance), newAvailable))
-	default: // PriorityMixed
-		newAllowance = int32(min(ceiling, newAvailable))
-		dueAllowance = int32(min(total, dueAvailable))
 	}
 	return newAllowance, dueAllowance
 }
@@ -193,32 +184,60 @@ func (p deckPreset) dueLookAheadMinutes() int32 {
 	return v
 }
 
-// LeftToStudy is how many of a deck's New/Learning/Due cards are actually left to study today
-// (#137, #118): New and Due share the combined totalRemaining budget, split per priority via
-// PriorityAllocate; uncappedCount is everything the daily-limit system never caps (learning and
-// relearning cards, and never-answered cards that already have a state row, #336 -- same
-// rule BuildBatch and ListDueCardsForStudy enforce -- state 1/3 rows are excluded from both the
-// new-card and review-card cap checks).
-//
-// PriorityAllocate's mixed mode deliberately doesn't cap its own new+due sum against
-// totalRemaining (that's BuildBatch's job, via effectiveLimit, for the actual fetch path -- see
-// PriorityAllocate's doc comment). This is the one caller that isn't BuildBatch, so it applies
-// that same cap itself: over a full study day every priority mode converges to serving at most
-// totalRemaining combined new+due cards (BuildBatch's effectiveLimit eventually hits 0 regardless
-// of mode), so "left to study" must never report more than that, in any mode.
-func LeftToStudy(newCount, uncappedCount, dueCount int64, priority Priority, newRemaining, totalRemaining int32) int64 {
-	newAllowance, dueAllowance := PriorityAllocate(priority, newRemaining, totalRemaining, newCount, dueCount)
-	total := int64(newAllowance) + int64(dueAllowance)
-	if total > int64(totalRemaining) {
-		total = int64(totalRemaining)
-	}
-	return total + uncappedCount
-}
-
 // PastDailyLimit reports whether today's answers have gone past the deck's own daily limits: more
 // introductions than new.perDay, or more new and review-state cards together than rev.perDay
 // (#336). Same two counts as NewRemaining and RevRemaining, so learning/relearning answers never
 // contribute.
 func PastDailyLimit(s DeckSettings, introducedToday, reviewedToday int64) bool {
 	return introducedToday > int64(s.NewPerDay) || introducedToday+reviewedToday > int64(s.RevPerDay)
+}
+
+// DayShares is how a whole study day's combined total is split between the two sides under mixed
+// priority. It is settled by a session's first fetch and carried in the cursor.
+type DayShares struct {
+	New, Due int32
+}
+
+// mixedShares splits rev.perDay for mixed priority, which has no side to fill first: each side is
+// capped at the total, then the total is split in proportion to the two. Today's answers are counted
+// back in, so that grading a card doesn't move the split.
+func mixedShares(s DeckSettings, introducedToday, reviewedToday, newAvailable, dueAvailable int64) DayShares {
+	newToday := min(int64(s.NewPerDay), int64(s.RevPerDay), newAvailable+introducedToday)
+	dueToday := min(int64(s.RevPerDay), dueAvailable+reviewedToday)
+	both := newToday + dueToday
+	if both == 0 {
+		return DayShares{}
+	}
+	total := min(int64(s.RevPerDay), both)
+	due := (total*dueToday + both - 1) / both // rounded up: an odd card goes to the due side
+	return DayShares{New: int32(total - due), Due: int32(due)}
+}
+
+// FetchAllowances is how many never-seen and how many review-state cards BuildBatch may still offer
+// today. Added to the learning cards, which are never capped, it is also "Left today". The two never sum past what is left of rev.perDay (#118), and grading a card the last
+// fetch offered lowers its own side by one and leaves the other alone. BuildBatch applies them as
+// position cutoffs, so every fetch of a session draws on the same set of cards, whether or not the
+// grades for the ones already sent have arrived (#337).
+//
+// planned is the split an earlier fetch of this session returned, or the zero value for a fresh
+// one. Only mixed priority uses it: cards falling due mid-session would otherwise shift the split
+// after one side's cards had already gone out. It comes back from the client, so it only ever
+// divides the allowance and never raises it.
+func FetchAllowances(s DeckSettings, planned DayShares, introducedToday, reviewedToday, newAvailable, dueAvailable int64) (newAllowance, dueAllowance int32, shares DayShares) {
+	newRemaining := NewRemaining(s.NewPerDay, introducedToday)
+	totalRemaining := RevRemaining(s.RevPerDay, introducedToday+reviewedToday)
+	if s.Priority != PriorityMixed {
+		newAllowance, dueAllowance = PriorityAllocate(s.Priority, newRemaining, totalRemaining, newAvailable, dueAvailable)
+		return newAllowance, dueAllowance, DayShares{}
+	}
+
+	shares = planned
+	if shares == (DayShares{}) {
+		shares = mixedShares(s, introducedToday, reviewedToday, newAvailable, dueAvailable)
+	}
+	// One side can be past its share (the priority was changed mid-day), hence the min with what is
+	// left overall.
+	newAllowance = min(int32(max(int64(shares.New)-introducedToday, 0)), newRemaining, totalRemaining)
+	dueAllowance = min(int32(max(int64(shares.Due)-reviewedToday, 0)), totalRemaining-newAllowance)
+	return newAllowance, dueAllowance, shares
 }

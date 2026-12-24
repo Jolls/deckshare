@@ -73,6 +73,7 @@ JOIN cards c ON c.id = ucs.card_id
 JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
                    AND da.can_view AND da.can_study
 WHERE ucs.user_id = $1
+  AND ucs.state <> 0
 ORDER BY c.deck_id
 `
 

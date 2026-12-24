@@ -63,18 +63,13 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 			serverError(w, r, err)
 			return
 		}
-		queue, err := deckQueueCounts(r.Context(), q, user.ID, deckID, review.Settings(deck.Preset, window.LocalDate), window, clock)
-		if err != nil {
-			serverError(w, r, err)
-			return
-		}
 		css, err := noteTypeCSS(r.Context(), q, user.ID, deckID, nil)
 		if err != nil {
 			serverError(w, r, err)
 			return
 		}
 		batchView := toBatchView(batch)
-		batchView.Left = queue.Left
+		batchView.Left = batch.Left
 		calendar := review.ParseCalendar(deck.Preset)
 		unlock, err := nextUnlock(r.Context(), q, user.ID, deckID, calendar, window.LocalDate)
 		if err != nil {
@@ -93,8 +88,7 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 	// NewPerDay/RevPerDay still bounds what BuildBatch draws from it (the per-deck review.Settings
 	// is read inside buildStudyBatchInWindow) -- initialBatchSize here is only the page-size
 	// limit, kept distinct from that budget so a deck whose budget is exhausted can still surface
-	// its learning/relearning cards, which BuildBatch's effectiveLimit deliberately never caps
-	// (see its doc comment). Deliberately not paginated: the merge point is *after* per-deck Card
+	// its learning/relearning cards, which BuildBatch deliberately never caps (see its doc comment). Deliberately not paginated: the merge point is *after* per-deck Card
 	// rendering, since FSRS params (§2.3) and media resolution are per-deck -- extending this to
 	// refill would need a composite cursor carrying each deck's own sub-cursor, which #169 doesn't
 	// ask for.
@@ -179,17 +173,9 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 		}
 		view := toBatchView(batch)
 		// "Keep studying" restarts the cursor, so this is the fetch that opens an extra round: size
-		// the whole round for the progress bar (#331), with the allowances scaled as BuildBatch does.
+		// the whole round for the progress bar (#331).
 		if extraRounds > 0 && cur.AtStart {
-			s := review.Settings(deck.Preset, window.LocalDate)
-			s.NewPerDay += extraRounds * s.NewPerDay
-			s.RevPerDay += extraRounds * s.RevPerDay
-			queue, err := deckQueueCounts(r.Context(), q, user.ID, deckID, s, window, clock)
-			if err != nil {
-				serverError(w, r, err)
-				return
-			}
-			view.Left = queue.Left
+			view.Left = batch.Left
 		}
 		renderFragment(w, fragments["review_cards"], http.StatusOK, "review_cards", view)
 	}))
@@ -267,15 +253,22 @@ func parseExtraRounds(raw string) int32 {
 // /api/reviews/next, so they can never fetch a batch under different settings. The study-day
 // window is the caller's to resolve: it depends only on the user, not the deck, so /study's
 // per-deck loop (#169) resolves it once rather than once per contributing deck.
-func buildStudyBatchInWindow(ctx context.Context, store db.DBTX, userID pgtype.UUID, deck db.Deck,
+//
+// Everything is read from one snapshot: the reviewer sends a grade and a refill at the same moment,
+// and a grade landing between BuildBatch's counts would let the refill run past the daily limit
+// (#337).
+func buildStudyBatchInWindow(ctx context.Context, store db.Beginner, userID pgtype.UUID, deck db.Deck,
 	window review.StudyDay, cur review.Cursor, limit int32, clock time.Time, extraRounds int32) (review.Batch, error) {
-	q := db.New(store)
-	params, err := review.EffectiveParams(ctx, q, userID, deck.ID)
-	if err != nil {
-		return review.Batch{}, err
-	}
-	batch, err := review.BuildBatch(ctx, store, params, userID, deck.ID, deck.Name, window,
-		review.Settings(deck.Preset, window.LocalDate), cur, limit, clock, extraRounds)
+	var batch review.Batch
+	err := db.ReadSnapshot(ctx, store, func(tx db.DBTX) error {
+		params, err := review.EffectiveParams(ctx, db.New(tx), userID, deck.ID)
+		if err != nil {
+			return err
+		}
+		batch, err = review.BuildBatch(ctx, tx, params, userID, deck.ID, deck.Name, window,
+			review.Settings(deck.Preset, window.LocalDate), cur, limit, clock, extraRounds)
+		return err
+	})
 	if err != nil {
 		return review.Batch{}, err
 	}

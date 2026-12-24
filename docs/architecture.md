@@ -153,11 +153,10 @@ raw uncapped unseen-card count until [#106](https://github.com/Jolls/deckshare/i
 #118 as the deck's combined new+due daily total — `new.perDay` still separately ceilings how many
 of that total can be new. `preset` `priority` (`due`/`new`/`mixed`, default `due`) decides which
 side fills the shared total first when it binds, the other side backfilling the remainder;
-`mixed` leaves the two sides independently capped with no backfill, truncated to the total.
-`ListDueCardsForStudy`'s existing position-based-cutoff/ordering shape (`group_bit` sorting the
-priority side first, per-side `LEFT JOIN LATERAL` cutoffs, `LIMIT`) implements the backfill for
-free once the due-side cutoff and the outer `LIMIT` are both driven by the remaining total rather
-than an independent due cap — see `internal/review/batch.go`'s `effectiveLimit`. Editable from
+`mixed` shares the total between the sides in proportion to what each could fill of it.
+`internal/review.FetchAllowances` turns the remaining total into one allowance per side, and the
+study queries apply each as a position cutoff rather than a row limit, so the total holds however
+many fetches a session takes ([#337](https://github.com/Jolls/deckshare/issues/337)). Editable from
 `/decks/{id}/edit` (labelled "Review Deck Prioritization").
 
 **Orphaned media collection has landed** ([#91](https://github.com/Jolls/deckshare/issues/91)):
@@ -445,15 +444,15 @@ rows, since new-card gather order stays out of scope, #117) and a `group_bit` (0
 sorts first), and the keyset orders and pages on `(group_bit, raw_key, card_id)` — three separate
 columns, not one combined float, because folding `group_bit` into `raw_key` by arithmetic
 (`group_bit * large_constant + raw_key`) silently loses `raw_key`'s precision once the constant
-dominates `float8`'s ~15–17 significant digits. Since #118, the `LIMIT` this query pages by is
-also clamped to the deck's remaining combined new+due total for the day, which turns this same
-ordering into a backfill: the priority group is exhausted (by its own cutoff) or the `LIMIT` is
-reached first, and whichever cards from the other group still fit spill in after it. `mixed`
+dominates `float8`'s ~15–17 significant digits. `LIMIT` is only the page size: how many cards each
+group gets of the day's combined total (#118) is settled first, by `FetchAllowances`, and applied
+as one position cutoff per group (#337). `mixed`
 instead runs two independent keyset queries (review-state cards ordered by `rev.order`,
 never-seen cards ordered by id) and interleaves the two result sets in Go proportional to how many
 each fetch actually returned — not a running total carried across the study day, so introducing or
-grading cards between fetches can't desync it — with the same total-clamped `LIMIT` bounding the
-interleave's output. The combined cursor is just the pair of independent sub-cursors.
+grading cards between fetches can't desync it. The combined cursor is the pair of independent
+sub-cursors plus the day's new/due split, which stays as the session's first fetch settled it even
+if more cards fall due meanwhile.
 
 **Media is deliberately not part of this yet.** Card content prefetches cheaply; media does
 not, and prefetching 20 cards' images is a different problem from prefetching 20 cards' HTML.

@@ -150,10 +150,9 @@ is independently optional; absent, malformed, or out-of-range reads as its defau
 `priority`: `due`; `due.lookAheadMinutes`: 0..1440, default 0). Parsing happens in Go
 (`internal/review.NewPerDay`/`RevPerDay`/`ParseRevOrder`/`ParsePriority`/`DueLookAheadMinutes`),
 never in SQL, so a malformed value degrades to the default instead of failing a study fetch. The
-new/due split itself (`PriorityAllocate`) is also Go-side, used by the "left to study" display;
-`ListDueCardsForStudy`/`ListReviewCardsForStudy`/`ListNewCardsForStudy` achieve the same split at
-fetch time via ordering + per-side cutoffs + a `LIMIT` clamped to the remaining total, not by
-calling `PriorityAllocate` directly (docs/architecture.md §6/§20 has the reasoning).
+new/due split itself is also Go-side: `FetchAllowances` decides it once, for both "Left today" and
+the per-side position cutoffs that
+`ListDueCardsForStudy`/`ListReviewCardsForStudy`/`ListNewCardsForStudy` apply at fetch time.
 `CountQueueForDeck`/`CountQueueForUser` still report the deck's raw unseen-card count, uncapped
 by `new.perDay`/`rev.perDay` ([#106](https://github.com/Jolls/deckshare/issues/106)), but do apply
 `due.lookAheadMinutes` to their due-card filter same as the study queries — and, unlike the daily

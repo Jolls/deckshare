@@ -97,8 +97,7 @@ func (q *Queries) CountNewIntroducedTodayForUser(ctx context.Context, arg CountN
 }
 
 const countQueueForDeck = `-- name: CountQueueForDeck :one
-SELECT count(*) FILTER (WHERE ucs.user_id IS NULL)   AS new_count,
-       count(*) FILTER (WHERE ucs.state = 0)         AS unanswered_count,
+SELECT count(*) FILTER (WHERE COALESCE(ucs.state, 0) = 0) AS new_count,
        count(*) FILTER (WHERE ucs.state IN (1, 3))   AS learning_count,
        count(*) FILTER (WHERE ucs.state = 2)         AS due_count
 FROM cards c
@@ -109,9 +108,9 @@ LEFT JOIN user_card_state ucs ON ucs.user_id = $1 AND ucs.card_id = c.id
 WHERE c.deck_id = $2
   AND NOT COALESCE(ucs.suspended, false)
   AND (ucs.buried_until IS NULL OR ucs.buried_until <= ($3::timestamptz)::date)
-  AND (ucs.due IS NULL OR ucs.due <= $4::timestamptz + make_interval(mins => $5::int))
+  AND (COALESCE(ucs.state, 0) = 0 OR ucs.due <= $4::timestamptz + make_interval(mins => $5::int))
   AND (ucs.last_review IS NULL OR ucs.last_review < $3::timestamptz)
-  AND (ucs.user_id IS NOT NULL OR crd.release_day <= $6::int)
+  AND (COALESCE(ucs.state, 0) <> 0 OR crd.release_day <= $6::int)
 `
 
 type CountQueueForDeckParams struct {
@@ -124,10 +123,9 @@ type CountQueueForDeckParams struct {
 }
 
 type CountQueueForDeckRow struct {
-	NewCount        int64
-	UnansweredCount int64
-	LearningCount   int64
-	DueCount        int64
+	NewCount      int64
+	LearningCount int64
+	DueCount      int64
 }
 
 // Queue summary (New/Learning/Due) for one deck's study page (#80). Same eligibility filters as
@@ -135,9 +133,7 @@ type CountQueueForDeckRow struct {
 // the release-day gate (#242) -- so the counts agree with what /decks/{id}/review actually
 // serves. Gating the fetch without gating the counts would have a paced deck advertise "300 new"
 // while serving 20, which is the #101/#106 divergence repeated. Learning folds together state 1
-// (learning) and 3 (relearning); Due is state 2 (review). unanswered_count is a never-answered
-// card that has a row anyway, because it was buried, suspended or flagged first: ListDueCardsForStudy
-// serves it uncapped, so newQueueCounts adds it to New and Left outside the daily limits (#336).
+// (learning) and 3 (relearning); Due is state 2 (review).
 func (q *Queries) CountQueueForDeck(ctx context.Context, arg CountQueueForDeckParams) (CountQueueForDeckRow, error) {
 	row := q.db.QueryRow(ctx, countQueueForDeck,
 		arg.UserID,
@@ -148,12 +144,7 @@ func (q *Queries) CountQueueForDeck(ctx context.Context, arg CountQueueForDeckPa
 		arg.CurrentClassDay,
 	)
 	var i CountQueueForDeckRow
-	err := row.Scan(
-		&i.NewCount,
-		&i.UnansweredCount,
-		&i.LearningCount,
-		&i.DueCount,
-	)
+	err := row.Scan(&i.NewCount, &i.LearningCount, &i.DueCount)
 	return i, err
 }
 
@@ -167,8 +158,7 @@ WITH la AS (
       ON d.ord = cd.ord
 )
 SELECT c.deck_id                                     AS deck_id,
-       count(*) FILTER (WHERE ucs.user_id IS NULL)   AS new_count,
-       count(*) FILTER (WHERE ucs.state = 0)         AS unanswered_count,
+       count(*) FILTER (WHERE COALESCE(ucs.state, 0) = 0) AS new_count,
        count(*) FILTER (WHERE ucs.state IN (1, 3))   AS learning_count,
        count(*) FILTER (WHERE ucs.state = 2)         AS due_count
 FROM cards c
@@ -179,9 +169,9 @@ JOIN card_release_days crd ON crd.card_id = c.id
 LEFT JOIN user_card_state ucs ON ucs.user_id = $1 AND ucs.card_id = c.id
 WHERE NOT COALESCE(ucs.suspended, false)
   AND (ucs.buried_until IS NULL OR ucs.buried_until <= ($2::timestamptz)::date)
-  AND (ucs.due IS NULL OR ucs.due <= $3::timestamptz + make_interval(mins => la.look_ahead_minutes))
+  AND (COALESCE(ucs.state, 0) = 0 OR ucs.due <= $3::timestamptz + make_interval(mins => la.look_ahead_minutes))
   AND (ucs.last_review IS NULL OR ucs.last_review < $2::timestamptz)
-  AND (ucs.user_id IS NOT NULL OR crd.release_day <= la.current_class_day)
+  AND (COALESCE(ucs.state, 0) <> 0 OR crd.release_day <= la.current_class_day)
 GROUP BY c.deck_id
 `
 
@@ -195,11 +185,10 @@ type CountQueueForUserParams struct {
 }
 
 type CountQueueForUserRow struct {
-	DeckID          pgtype.UUID
-	NewCount        int64
-	UnansweredCount int64
-	LearningCount   int64
-	DueCount        int64
+	DeckID        pgtype.UUID
+	NewCount      int64
+	LearningCount int64
+	DueCount      int64
 }
 
 // Same queue summary, grouped by deck, for the /decks list (#80). One query for every deck the
@@ -233,7 +222,6 @@ func (q *Queries) CountQueueForUser(ctx context.Context, arg CountQueueForUserPa
 		if err := rows.Scan(
 			&i.DeckID,
 			&i.NewCount,
-			&i.UnansweredCount,
 			&i.LearningCount,
 			&i.DueCount,
 		); err != nil {
@@ -414,7 +402,7 @@ WITH scored AS (
     SELECT c.id                                        AS card_id,
            crd.release_day                             AS release_day, -- the gate's input (#242)
            c.ordinal                                   AS card_ordinal,
-           (ucs.user_id IS NULL)::boolean               AS unseen,
+           (COALESCE(ucs.state, 0) = 0)::boolean        AS unseen,
            COALESCE(ucs.due, now())                    AS due,
            COALESCE(ucs.stability, 0)::double precision  AS stability,
            COALESCE(ucs.difficulty, 0)::double precision AS difficulty,
@@ -438,7 +426,7 @@ WITH scored AS (
                -- New-card gather order (#82) and the rev.order key (#116): both defined once, in
                -- migration 00026 (#219) -- the same functions rank the cap boundaries below, so
                -- the order and its cutoffs cannot desync.
-               WHEN ucs.user_id IS NULL THEN deckshare_new_card_key(c.import_due_position)
+               WHEN COALESCE(ucs.state, 0) = 0 THEN deckshare_new_card_key(c.import_due_position)
                ELSE deckshare_rev_key($2::text, ucs.due, ucs.scheduled_days, c.id, $3::text)
            END                                          AS raw_key
     FROM cards c
@@ -461,12 +449,8 @@ SELECT scored.card_id, scored.card_ordinal, scored.unseen, scored.due, scored.st
        -- the group" (an earlier version of this query) silently loses raw_key's low digits once
        -- the constant is large enough to dominate, corrupting the ordering within the offset
        -- group. priority='new' puts never-seen first (group_bit 0), reviews second (group_bit 1);
-       -- priority='due' (the default) is the reverse. Whichever group sorts first is also the one
-       -- ORDER BY ... LIMIT batch_size fills first when the combined daily total (rev_remaining
-       -- below) binds tighter than batch_size -- the caller (BuildBatch, #118) is responsible for
-       -- passing a batch_size already clamped to that remaining total, which is what turns this
-       -- ordering into "fill the priority side, backfill the rest from the other side" rather
-       -- than just display order.
+       -- priority='due' (the default) is the reverse. Display order only: how much of the combined
+       -- daily total each group gets is already settled in new_remaining and rev_remaining.
        (CASE WHEN $1::text = 'new' THEN (NOT scored.unseen)::int ELSE scored.unseen::int END)
            AS group_bit,
        scored.raw_key::double precision AS sort_key
@@ -492,7 +476,10 @@ LEFT JOIN LATERAL (
     JOIN card_release_days crd2 ON crd2.card_id = c2.id
     LEFT JOIN user_card_state u2
            ON u2.user_id = $4 AND u2.card_id = c2.id
-    WHERE c2.deck_id = $5 AND u2.user_id IS NULL
+    WHERE c2.deck_id = $5 AND COALESCE(u2.state, 0) = 0
+      -- Neither may a suspended or buried card occupy a rank (#338), for the same reason as below.
+      AND NOT COALESCE(u2.suspended, false)
+      AND (u2.buried_until IS NULL OR u2.buried_until <= ($6::timestamptz)::date)
       -- The release gate applies here too (#242), not just to the rows served below: this
       -- subquery ranks never-seen cards to find the allowance boundary, and a card the gate
       -- excludes must not occupy a rank -- otherwise a locked lesson sitting early in
@@ -515,29 +502,26 @@ WHERE NOT scored.suspended
   -- deck's calendar resolved against the student's own study day, or a class day past every
   -- possible lesson when the deck has no calendar, which releases everything without needing a
   -- second branch here (the same "sentinel past every real value" trick as
-  -- deckshare_new_card_key, migration 00026). Never-seen cards only: a card with a user_card_state row has already been
-  -- introduced and is never re-gated, which is what "cumulative" means. Orthogonal to the daily
+  -- deckshare_new_card_key, migration 00026). Never-seen cards only: an answered card has already
+  -- been introduced and is never re-gated, which is what "cumulative" means. Orthogonal to the daily
   -- limits above: this decides WHICH cards are eligible, new.perDay decides HOW MANY. extraRounds
   -- (#172) only scales the allowances, so it can burn down an unlocked backlog but can never
   -- reach a locked lesson.
   AND (NOT scored.unseen OR scored.release_day <= $10::int)
-  -- The per-deck daily new-card cap (#101). new_remaining is the deck's configured limit minus what
-  -- has already been introduced today; the caller computes it. Capping by POSITION (raw_key/id),
+  -- The daily new-card cap (#101). new_remaining is the new side's share of what the deck's limits
+  -- still allow today; the caller computes it (FetchAllowances). Capping by POSITION (raw_key/id),
   -- not by how many rows this fetch returns, is what makes the cap hold across refills: a card
-  -- introduced earlier today has a user_card_state row and has left this set, so the ranking
+  -- introduced earlier today is past state 0 and has left this set, so the ranking
   -- restarts at 1, while a card already served this session but not yet graded is still in it and
   -- still occupies its rank. cutoff_key NULL means fewer never-seen cards exist than the
-  -- allowance -- all of them pass. Suspended/buried are not re-checked here because a card with no
-  -- user_card_state row can be neither.
+  -- allowance -- all of them pass.
   AND (NOT scored.unseen
        OR ($11::int > 0
            AND (new_cutoff.cutoff_key IS NULL
                 OR (scored.raw_key, scored.card_id) <= (new_cutoff.cutoff_key, new_cutoff.cutoff_id))))
-  -- The deck's combined new+due daily total cutoff (#118; rev_remaining is RevRemaining's return
-  -- value, formerly an independent per-deck review cap, #115). The caller (BuildBatch) has already
-  -- clamped batch_size below to this same remaining total, so this cutoff and that LIMIT agree on
-  -- the same boundary; this cutoff alone is what stops a scarce priority side from starving the
-  -- backfill side within one page. Row comparison against rev_cutoff (the (raw_key,id) at the
+  -- The same cap for the review-state side (#118). The two shares never sum past the combined daily
+  -- total, and both are positions rather than row counts, which is what makes the total hold across
+  -- refills too (#337); batch_size is only the page size. Row comparison against rev_cutoff (the (raw_key,id) at the
   -- allowance boundary, computed above) keeps a review-state card in only if it ranks at or before
   -- that boundary; cutoff_key NULL means fewer review-state cards exist than the allowance, so
   -- nothing is excluded. Never-seen and learning/relearning cards (state 0, 1, 3) are unaffected
@@ -615,9 +599,13 @@ type ListDueCardsForStudyRow struct {
 // is its own ORDER BY/cursor column rather than an offset folded into sort_key by arithmetic: see
 // the doc comment on group_bit's SELECT expression below for why. Keyset cursor and ORDER BY both
 // key on (group_bit, sort_key, card_id).
-// The cutoff for the deck's combined new+due daily total (#118, rev_remaining -- formerly an
-// independent due-only cap, #115): the (raw_key, id) of the review-state card ranked last within
-// that remaining total, in the same rev_order this query serves review-state cards in. LATERAL +
+//
+// "Never seen" means never answered, here and in every query below: no user_card_state row, or a row
+// still at state 0. Suspending, burying or flagging a card before its first answer inserts such a
+// row, and the card stays under the new-card rules (#338).
+// The cutoff for the review-state side of the deck's combined new+due daily total (#118;
+// rev_remaining is that side's share, FetchAllowances): the (raw_key, id) of the review-state card
+// ranked last within the share, in the same rev_order this query serves review-state cards in. LATERAL +
 // "ON true" makes it an uncorrelated one-row subquery Postgres evaluates once per fetch, same
 // InitPlan shape as the new-card cutoff below; a LEFT JOIN so a deck with fewer review-state cards
 // than the allowance still returns a row (cutoff_key NULL).
@@ -699,18 +687,20 @@ WITH scored AS (
            t.qfmt                                                         AS qfmt,
            t.afmt                                                         AS afmt
     FROM cards c
-    JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
+    JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $5
                        AND da.can_view AND da.can_study
     JOIN notes n       ON n.id = c.note_id
     JOIN note_types nt ON nt.id = n.note_type_id
     JOIN templates t   ON t.id = c.template_id
     JOIN card_release_days crd ON crd.card_id = c.id
-    LEFT JOIN user_card_state ucs ON ucs.user_id = $1 AND ucs.card_id = c.id
-    WHERE c.deck_id = $2
-      AND ucs.user_id IS NULL
+    LEFT JOIN user_card_state ucs ON ucs.user_id = $5 AND ucs.card_id = c.id
+    WHERE c.deck_id = $6
+      AND COALESCE(ucs.state, 0) = 0
+      AND NOT COALESCE(ucs.suspended, false)
+      AND (ucs.buried_until IS NULL OR ucs.buried_until <= ($7::timestamptz)::date)
       -- The release gate (#242) -- every row here is never-seen by construction, so it applies
       -- unconditionally; see ListDueCardsForStudy's copy for the full reasoning.
-      AND crd.release_day <= $3::int
+      AND crd.release_day <= $8::int
 )
 SELECT scored.card_id, scored.card_ordinal,
        now()::timestamptz                          AS due,
@@ -726,36 +716,29 @@ SELECT scored.card_id, scored.card_ordinal,
        scored.sort_key
 FROM scored
 LEFT JOIN LATERAL (
-    SELECT deckshare_new_card_key(c2.import_due_position) AS cutoff_key,
-           c2.id AS cutoff_id
-    FROM cards c2
-    JOIN card_release_days crd2 ON crd2.card_id = c2.id
-    LEFT JOIN user_card_state u2
-           ON u2.user_id = $1 AND u2.card_id = c2.id
-    WHERE c2.deck_id = $2 AND u2.user_id IS NULL
-      -- Same gating as the scored CTE above, and for the same reason ListDueCardsForStudy's
-      -- new_cutoff is gated (#242): the boundary must be ranked over eligible cards only.
-      AND crd2.release_day <= $3::int
-    ORDER BY cutoff_key, c2.id
-    OFFSET GREATEST($4::int - 1, 0)
+    SELECT s2.sort_key AS cutoff_key, s2.card_id AS cutoff_id
+    FROM scored s2
+    ORDER BY s2.sort_key, s2.card_id
+    OFFSET GREATEST($1::int - 1, 0)
     LIMIT 1
 ) new_cutoff ON true
-WHERE $4::int > 0
+WHERE $1::int > 0
   AND (new_cutoff.cutoff_key IS NULL
        OR (scored.sort_key, scored.card_id) <= (new_cutoff.cutoff_key, new_cutoff.cutoff_id))
-  AND (scored.sort_key, scored.card_id) > ($5::double precision, $6::uuid)
+  AND (scored.sort_key, scored.card_id) > ($2::double precision, $3::uuid)
 ORDER BY scored.sort_key, scored.card_id
-LIMIT $7
+LIMIT $4
 `
 
 type ListNewCardsForStudyParams struct {
-	UserID          pgtype.UUID
-	DeckID          pgtype.UUID
-	CurrentClassDay int32
 	NewRemaining    int32
 	CursorKey       float64
 	CursorCardID    pgtype.UUID
 	BatchSize       int32
+	UserID          pgtype.UUID
+	DeckID          pgtype.UUID
+	StudyDayStart   pgtype.Timestamptz
+	CurrentClassDay int32
 }
 
 type ListNewCardsForStudyRow struct {
@@ -786,17 +769,18 @@ type ListNewCardsForStudyRow struct {
 // falling back to id (#82; full gather-mode config -- random/other-field ordering -- stays out of
 // scope, #117). Keyset over the same (position, id) pair. BuildBatch interleaves the two result
 // sets in Go.
-// Same InitPlan shape and (position, id) ranking as ListDueCardsForStudy's new_cutoff -- see its
-// doc comment (#82, #101).
+// The same cap boundary as ListDueCardsForStudy's new_cutoff (#82, #101). `scored` already holds
+// exactly the eligible cards here, so it is what gets ranked.
 func (q *Queries) ListNewCardsForStudy(ctx context.Context, arg ListNewCardsForStudyParams) ([]ListNewCardsForStudyRow, error) {
 	rows, err := q.db.Query(ctx, listNewCardsForStudy,
-		arg.UserID,
-		arg.DeckID,
-		arg.CurrentClassDay,
 		arg.NewRemaining,
 		arg.CursorKey,
 		arg.CursorCardID,
 		arg.BatchSize,
+		arg.UserID,
+		arg.DeckID,
+		arg.StudyDayStart,
+		arg.CurrentClassDay,
 	)
 	if err != nil {
 		return nil, err
@@ -910,6 +894,7 @@ WITH scored AS (
     JOIN templates t   ON t.id = c.template_id
     JOIN user_card_state ucs ON ucs.user_id = $3 AND ucs.card_id = c.id
     WHERE c.deck_id = $4
+      AND ucs.state <> 0
 )
 SELECT scored.card_id, scored.card_ordinal, scored.due, scored.stability, scored.difficulty,
        scored.state, scored.reps, scored.lapses, scored.scheduled_days, scored.learning_steps,
@@ -1101,7 +1086,8 @@ JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
 JOIN card_release_days crd ON crd.card_id = c.id
 LEFT JOIN user_card_state ucs ON ucs.user_id = $1 AND ucs.card_id = c.id
 WHERE c.deck_id = $2
-  AND ucs.user_id IS NULL
+  AND COALESCE(ucs.state, 0) = 0
+  AND NOT COALESCE(ucs.suspended, false)
   AND crd.release_day > $3::int
 ORDER BY crd.release_day
 LIMIT 1
@@ -1127,10 +1113,10 @@ type NextLockedLessonParams struct {
 // caller's own row, and release_day is deck content already listed in the notes table.
 //
 // Deliberately the same eligibility shape as CountQueueForDeck's new_count, one predicate
-// inverted: never-introduced cards (ucs.user_id IS NULL, which also means not suspended and not
-// buried -- both need a user_card_state row) whose lesson is BEYOND the current class day rather
-// than at or before it. The two together partition the deck's never-introduced cards, so a deck can
-// never show both "New: 0" and no unlock date while cards are still waiting.
+// inverted: never-introduced cards whose lesson is BEYOND the current class day rather than at or
+// before it. The two together partition the deck's never-introduced cards, so a deck can never show
+// both "New: 0" and no unlock date while cards are still waiting. A suspended card is waiting on the
+// user, not the calendar, so it is left out; a buried one will be back, so it is not.
 func (q *Queries) NextLockedLesson(ctx context.Context, arg NextLockedLessonParams) (int32, error) {
 	row := q.db.QueryRow(ctx, nextLockedLesson, arg.UserID, arg.DeckID, arg.CurrentClassDay)
 	var next_lesson int32

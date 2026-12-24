@@ -1179,12 +1179,12 @@ func TestDeckQueueCounts_ListDeckPageAndTotalAgree(t *testing.T) {
 }
 
 // A card buried, suspended or flagged before its first answer keeps a state-0 row. Once it is back
-// it is served whatever the daily limits say, so it must count as New and in "Left today" (#336).
+// it is an ordinary new card: counted in New and "Left today", inside the daily limits (#338).
 func TestDeckQueueCounts_UnansweredCardWithStateRow(t *testing.T) {
 	clock := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct{ name, preset, row string }{
 		{"within the limits", `{}`, `<td>2</td>\s*<td>2</td>\s*<td>0</td>\s*<td>0</td>\s*<td>2</td>`},
-		{"limits used up", `{"new":{"perDay":0},"rev":{"perDay":0}}`, `<td>2</td>\s*<td>1</td>\s*<td>0</td>\s*<td>0</td>\s*<td>1</td>`},
+		{"limits used up", `{"new":{"perDay":0},"rev":{"perDay":0}}`, `<td>2</td>\s*<td>0</td>\s*<td>0</td>\s*<td>0</td>\s*<td>0</td>`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newDeckFixture(t, clock, 2)
@@ -1199,7 +1199,7 @@ func TestDeckQueueCounts_UnansweredCardWithStateRow(t *testing.T) {
 				t.Errorf("/decks missing row %s:\n%s", tt.row, list)
 			}
 			left := len(extractCardIDs(doRequest(f.handler, "GET", f.deckPath+"/review", "", f.cookie, "").Body.String()))
-			if want := fmt.Sprintf("Left today: %d", left); left == 0 || !strings.Contains(doRequest(f.handler, "GET", f.deckPath, "", f.cookie, "").Body.String(), want) {
+			if want := fmt.Sprintf("Left today: %d", left); !strings.Contains(doRequest(f.handler, "GET", f.deckPath, "", f.cookie, "").Body.String(), want) {
 				t.Errorf("deck page should read %q, the number of cards the reviewer serves", want)
 			}
 		})

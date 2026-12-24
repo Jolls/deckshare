@@ -12,6 +12,7 @@ JOIN cards c ON c.id = ucs.card_id
 JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = sqlc.arg(user_id)
                    AND da.can_view AND da.can_study
 WHERE ucs.user_id = sqlc.arg(user_id)
+  AND ucs.state <> 0
 ORDER BY c.deck_id;
 
 -- Pass rate 30d / Reviews 30d per deck: review-state answers only, the same predicates as the

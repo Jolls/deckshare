@@ -148,6 +148,7 @@ SELECT ucs.user_id, ucs.stability, ucs.difficulty, ucs.state, ucs.last_review
 FROM user_card_state ucs
 JOIN cards c ON c.id = ucs.card_id
 WHERE c.deck_id = $1 AND ucs.user_id = ANY($2::uuid[])
+  AND ucs.state <> 0
 ORDER BY ucs.user_id
 `
 
@@ -217,8 +218,8 @@ WITH roster AS (
     -- arithmetic on two counts already in hand.
     SELECT count(*)::bigint AS total FROM cards WHERE deck_id = $3
 ), queue AS (
-    -- Only cards this student has actually studied -- bounded by seen-card rows, not by the full
-    -- roster * deck-card product. LEFT JOIN onto the full roster in the outer SELECT (not here)
+    -- Only cards this student has actually studied (a state-0 row is a card set aside before its
+    -- first answer, #338) -- bounded by seen-card rows, not by the full roster * deck-card product. LEFT JOIN onto the full roster in the outer SELECT (not here)
     -- is what keeps a never-studied student in the result with every count at zero rather than
     -- disappearing because they match no user_card_state row.
     SELECT r.user_id,
@@ -241,7 +242,7 @@ WITH roster AS (
            max(ucs.last_review)::timestamptz                AS last_studied
     FROM roster r
     JOIN day_window dw ON dw.user_id = r.user_id
-    JOIN user_card_state ucs ON ucs.user_id = r.user_id
+    JOIN user_card_state ucs ON ucs.user_id = r.user_id AND ucs.state <> 0
     JOIN cards c ON c.id = ucs.card_id AND c.deck_id = $3
     GROUP BY r.user_id
 ), reviewstats AS (
