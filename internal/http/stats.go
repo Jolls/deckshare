@@ -36,6 +36,20 @@ type statsDay struct {
 	Passes  int64
 }
 
+// statsCardsRow is one line of the Cards table (#228): the overall summary or one deck. Each card
+// is in exactly one count.
+type statsCardsRow struct {
+	Name                                         string
+	DeckID                                       pgtype.UUID
+	New, Learning, Review, Relearning, Suspended int64
+}
+
+// forecastDay is one study day of the Upcoming reviews chart (#228).
+type forecastDay struct {
+	Date time.Time
+	Due  int64
+}
+
 func registerStatsRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]*template.Template, now func() time.Time) {
 	mux.Handle("GET /stats", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
@@ -147,6 +161,36 @@ func registerStatsRoutes(mux *http.ServeMux, store db.Beginner, pages map[string
 			overallDue += due[d.ID]
 		}
 
+		cardCounts, err := q.ListStatsCardCountsForUser(ctx, user.ID)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		cardsByDeck := make(map[pgtype.UUID]db.ListStatsCardCountsForUserRow, len(cardCounts))
+		var cardsOverall statsCardsRow
+		for _, c := range cardCounts {
+			cardsByDeck[c.DeckID] = c
+			cardsOverall.New += c.NewCount
+			cardsOverall.Learning += c.LearningCount
+			cardsOverall.Review += c.ReviewCount
+			cardsOverall.Relearning += c.RelearningCount
+			cardsOverall.Suspended += c.SuspendedCount
+		}
+		cardRows := make([]statsCardsRow, len(decks))
+		for i, d := range decks {
+			c := cardsByDeck[d.ID]
+			cardRows[i] = statsCardsRow{
+				Name: d.Name, DeckID: d.ID,
+				New: c.NewCount, Learning: c.LearningCount, Review: c.ReviewCount,
+				Relearning: c.RelearningCount, Suspended: c.SuspendedCount,
+			}
+		}
+
+		overdue, upcoming, err := statsForecast(ctx, q, user.ID, window)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
 		days, err := statsDays(ctx, q, user.ID, window.LocalDate)
 		if err != nil {
 			serverError(w, r, err)
@@ -161,6 +205,9 @@ func registerStatsRoutes(mux *http.ServeMux, store db.Beginner, pages map[string
 				Reviews:         overallReviews, Due: overallDue,
 			},
 			"Decks":         rows,
+			"CardsOverall":  cardsOverall,
+			"Cards":         cardRows,
+			"ForecastChart": forecastChartSVG(overdue, upcoming),
 			"ReviewsChart":  reviewsChartSVG(days),
 			"PassRateChart": passRateChartSVG(days),
 		})
@@ -204,7 +251,34 @@ func statsDays(ctx context.Context, q *db.Queries, userID pgtype.UUID, today tim
 	return days, nil
 }
 
-// Chart geometry, shared by both charts so their day columns line up.
+// statsForecast returns how many cards were due before today, and exactly progressWindowDays study
+// days starting at today, zero-filled where nothing is due.
+func statsForecast(ctx context.Context, q *db.Queries, userID pgtype.UUID, window review.StudyDay) (int64, []forecastDay, error) {
+	rows, err := q.ListStatsDueForecastForUser(ctx, db.ListStatsDueForecastForUserParams{
+		UserID:        userID,
+		LocalDate:     pgtype.Date{Time: window.LocalDate, Valid: true},
+		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
+		WindowDays:    progressWindowDays,
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	days := make([]forecastDay, progressWindowDays)
+	for i := range days {
+		days[i].Date = window.LocalDate.AddDate(0, 0, i)
+	}
+	var overdue int64
+	for _, row := range rows {
+		if row.DayOffset < 0 {
+			overdue = row.DueCount
+			continue
+		}
+		days[row.DayOffset].Due = row.DueCount
+	}
+	return overdue, days, nil
+}
+
+// Chart geometry, shared by the two history charts so their day columns line up.
 const (
 	chartW      = 600
 	chartH      = 160
@@ -267,13 +341,50 @@ func passRateChartSVG(days []statsDay) template.HTML {
 	return template.HTML(b.String()) //nolint:gosec // G203: built only from integers and formatted dates, nothing user-controlled
 }
 
+// forecastChartSVG draws cards due per day as bars, after one fainter bar for everything overdue.
+// The Overdue bar is set apart by a gap, which also makes room for its label.
+func forecastChartSVG(overdue int64, days []forecastDay) template.HTML {
+	const firstDay = 3 // slot of today's bar; slot 0 is Overdue
+	slot := chartW / (firstDay + len(days))
+	peak := overdue
+	for _, d := range days {
+		peak = max(peak, d.Due)
+	}
+	var b strings.Builder
+	bar := func(i int, class, opacity, label string, due int64) {
+		h := 0
+		if peak > 0 {
+			h = int(float64(chartBottom-chartTop) * float64(due) / float64(peak))
+		}
+		if due > 0 {
+			h = max(h, 2) // a big backlog must not make a day with cards due look empty
+		}
+		fmt.Fprintf(&b, `<rect class="%s" x="%d" y="%d" width="%d" height="%d" fill="currentColor" fill-opacity="%s"><title>%s: %d due</title></rect>`,
+			class, i*slot+2, chartBottom-h, slot-4, h, opacity, label, due)
+	}
+	chartOpen(&b, fmt.Sprintf("Cards due per day, next %d days", len(days)))
+	fmt.Fprintf(&b, `<text x="0" y="12" font-size="11" fill="currentColor">%d</text>`, peak)
+	bar(0, "bar overdue", "0.5", "Overdue", overdue)
+	for i, d := range days {
+		bar(firstDay+i, "bar", "1", d.Date.Format("2006-01-02"), d.Due)
+	}
+	fmt.Fprintf(&b, `<text x="0" y="%d" font-size="11" fill="currentColor">Overdue</text>`, chartH-4)
+	chartDates(&b, firstDay*slot, days[0].Date, days[len(days)-1].Date)
+	return template.HTML(b.String()) //nolint:gosec // G203: built only from integers and formatted dates, nothing user-controlled
+}
+
 func chartOpen(b *strings.Builder, label string) {
 	fmt.Fprintf(b, `<svg class="chart" viewBox="0 0 %d %d" role="img" aria-label="%s" xmlns="http://www.w3.org/2000/svg">`, chartW, chartH, label)
 	fmt.Fprintf(b, `<line x1="0" y1="%d" x2="%d" y2="%d" stroke="currentColor" stroke-opacity="0.4"/>`, chartBottom, chartW, chartBottom)
 }
 
 func chartClose(b *strings.Builder, days []statsDay) {
-	fmt.Fprintf(b, `<text x="0" y="%d" font-size="11" fill="currentColor">%s</text>`, chartH-4, days[0].Date.Format("2006-01-02"))
-	fmt.Fprintf(b, `<text x="%d" y="%d" font-size="11" fill="currentColor" text-anchor="end">%s</text>`, chartW, chartH-4, days[len(days)-1].Date.Format("2006-01-02"))
+	chartDates(b, 0, days[0].Date, days[len(days)-1].Date)
+}
+
+// chartDates labels the first day (from x) and the last, and ends the SVG.
+func chartDates(b *strings.Builder, x int, first, last time.Time) {
+	fmt.Fprintf(b, `<text x="%d" y="%d" font-size="11" fill="currentColor">%s</text>`, x, chartH-4, first.Format("2006-01-02"))
+	fmt.Fprintf(b, `<text x="%d" y="%d" font-size="11" fill="currentColor" text-anchor="end">%s</text>`, chartW, chartH-4, last.Format("2006-01-02"))
 	b.WriteString(`</svg>`)
 }

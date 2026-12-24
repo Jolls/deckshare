@@ -307,18 +307,18 @@ func TestStatsRoute_ChartsInlineSVGNoScript(t *testing.T) {
 	seedReviewLogRow(t, e.ctx, e.tx, uid, cards[0], 1, e.now.Add(-25*time.Hour))
 
 	svgs := statsSvgRe.FindAllString(e.stats(cookie), -1)
-	if len(svgs) != 2 {
-		t.Fatalf("svg count = %d, want 2", len(svgs))
+	if len(svgs) != 3 {
+		t.Fatalf("svg count = %d, want 3", len(svgs))
 	}
 	for _, s := range svgs {
 		if strings.Contains(s, "<script") {
 			t.Errorf("svg contains a script: %s", s)
 		}
 	}
-	if got := strings.Count(svgs[0], `class="bar"`); got != progressWindowDays {
+	if got := strings.Count(svgs[1], `class="bar"`); got != progressWindowDays {
 		t.Errorf("reviews-per-day bars = %d, want %d (zero days plot as empty bars)", got, progressWindowDays)
 	}
-	if got := strings.Count(svgs[1], `class="pt"`); got != 2 {
+	if got := strings.Count(svgs[2], `class="pt"`); got != 2 {
 		t.Errorf("pass-rate points = %d, want 2 (days with no reviews are gaps)", got)
 	}
 }
@@ -362,6 +362,11 @@ func TestStatsTemplateRenders(t *testing.T) {
 		"Decks": []statsRow{
 			{Name: "Spanish 101", RecallDisplay: "82%", PassRateDisplay: "90%", Reviews: 12, Due: 3},
 		},
+		"CardsOverall": statsCardsRow{New: 101, Learning: 102, Review: 103, Relearning: 104, Suspended: 105},
+		"Cards": []statsCardsRow{
+			{Name: "Cards Deck", New: 201, Learning: 202, Review: 203, Relearning: 204, Suspended: 205},
+		},
+		"ForecastChart": template.HTML(`<svg><rect class="bar overdue"></rect></svg>`),
 		"ReviewsChart":  template.HTML(`<svg><rect class="bar"></rect></svg>`),
 		"PassRateChart": template.HTML(`<svg><circle class="pt"></circle></svg>`),
 	})
@@ -369,11 +374,13 @@ func TestStatsTemplateRenders(t *testing.T) {
 		t.Fatalf("execute stats template: %v", err)
 	}
 	body := buf.String()
-	for _, want := range []string{"Spanish 101", "82%", noDataDisplay, "overall-row", `class="bar"`, `class="pt"`} {
+	for _, want := range []string{"Spanish 101", "82%", noDataDisplay, "overall-row", `class="bar"`, `class="pt"`, `class="bar overdue"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered body missing %q:\n%s", want, body)
 		}
 	}
+	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "101", "102", "103", "104", "105")
+	wantCells(t, statsCells(t, body, "Cards Deck"), "Cards Deck", "201", "202", "203", "204", "205")
 }
 
 // The chart's day buckets follow the caller's own study day (timezone + day_start_hour), computed
@@ -427,11 +434,280 @@ func TestStatsCharts_NoFixedColours(t *testing.T) {
 		{Date: time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC), Reviews: 4, Passes: 4},
 	}
 	colour := regexp.MustCompile(`(?:fill|stroke)="([^"]*)"`)
-	for name, svg := range map[string]template.HTML{"reviews": reviewsChartSVG(days), "passRate": passRateChartSVG(days)} {
+	for name, svg := range map[string]template.HTML{
+		"reviews": reviewsChartSVG(days), "passRate": passRateChartSVG(days),
+		"forecast": forecastChartSVG(2, []forecastDay{{Date: days[0].Date, Due: 3}, {Date: days[1].Date}}),
+	} {
+		if !strings.Contains(string(svg), "currentColor") {
+			t.Errorf("%s chart draws nothing in currentColor: %q", name, svg)
+		}
 		for _, m := range colour.FindAllStringSubmatch(string(svg), -1) {
 			if m[1] != "currentColor" && m[1] != "none" {
 				t.Errorf("%s chart has fixed colour %s", name, m[0])
 			}
+		}
+	}
+}
+
+// seedCardState writes a user_card_state row in any state, for the #228 tests. buriedUntil "" is
+// NULL.
+func (e *statsEnv) seedCardState(uid, cardID string, state int, due time.Time, suspended bool, buriedUntil string) {
+	e.t.Helper()
+	if _, err := e.tx.Exec(e.ctx, `INSERT INTO user_card_state
+		(user_id, card_id, due, stability, difficulty, state, reps, last_review, suspended, buried_until)
+		VALUES ($1, $2, $3, 10, 5, $4, 1, $5, $6, NULLIF($7, '')::date)`,
+		uid, cardID, due, state, e.now.Add(-72*time.Hour), suspended, buriedUntil); err != nil {
+		e.t.Fatalf("seed user_card_state: %v", err)
+	}
+}
+
+// Every card lands in exactly one column, so a deck's five counts add up to its card total (#228).
+func TestStatsRoute_CardBreakdown(t *testing.T) {
+	e := newStatsEnv(t)
+	mixedID, mixed := e.deck("MixedDeck", 9)
+	plainID, plain := e.deck("PlainDeck", 3)
+	emptyID, _ := e.deck("NoCardsDeck", 0)
+	cookie, uid := e.user()
+	for _, id := range []string{mixedID, plainID, emptyID} {
+		e.grant(id, uid, true)
+	}
+
+	// mixed[0] has no row at all.
+	e.seedCardState(uid, mixed[1], 0, e.now, false, "")           // flagged or unsuspended, never answered: New
+	e.seedCardState(uid, mixed[2], 1, e.now, false, "")           // Learning
+	e.seedCardState(uid, mixed[3], 2, e.now, false, "")           // Review
+	e.seedCardState(uid, mixed[4], 2, e.now, false, "2026-06-16") // buried: still Review
+	e.seedCardState(uid, mixed[5], 2, e.now, false, "")           // Review
+	e.seedCardState(uid, mixed[6], 3, e.now, false, "")           // Relearning
+	e.seedCardState(uid, mixed[7], 2, e.now, true, "")            // Suspended, not Review
+	e.seedCardState(uid, mixed[8], 0, e.now, true, "")            // Suspended, not New
+	e.seedCardState(uid, plain[0], 1, e.now, false, "")
+
+	body := e.stats(cookie)
+	wantCells(t, statsCells(t, body, "cards-"+mixedID), "MixedDeck", "2", "1", "3", "1", "2")
+	wantCells(t, statsCells(t, body, "cards-"+plainID), "PlainDeck", "2", "1", "0", "0", "0")
+	wantCells(t, statsCells(t, body, "cards-"+emptyID), "NoCardsDeck", "0", "0", "0", "0", "0")
+	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "4", "2", "3", "1", "2")
+}
+
+// The access-control rows (§10.5) for the Cards table: own state only, can_study decks only.
+func TestStatsRoute_CardBreakdownScope(t *testing.T) {
+	e := newStatsEnv(t)
+	sharedID, shared := e.deck("SharedDeck", 2)
+	viewOnlyID, _ := e.deck("ViewOnlyDeck", 4)
+	cookie, uid := e.user()
+	_, otherID := e.user()
+	e.grant(sharedID, uid, true)
+	e.grant(sharedID, otherID, true)
+	e.grant(viewOnlyID, uid, false)
+	e.seedCardState(uid, shared[0], 1, e.now, false, "")
+	e.seedCardState(otherID, shared[0], 2, e.now, false, "")
+	e.seedCardState(otherID, shared[1], 2, e.now, true, "")
+
+	body := e.stats(cookie)
+	wantCells(t, statsCells(t, body, "cards-"+sharedID), "SharedDeck", "1", "1", "0", "0", "0")
+	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "1", "1", "0", "0", "0")
+	if strings.Contains(body, "cards-"+viewOnlyID) {
+		t.Error("a view-only deck has a Cards row")
+	}
+}
+
+// forecast runs ListStatsDueForecastForUser as the handler does, returning count by day offset.
+func (e *statsEnv) forecast(uid string) map[int32]int64 {
+	e.t.Helper()
+	q := db.New(e.tx)
+	window, err := studyDayWindow(e.ctx, q, pgUUID(e.t, uid), e.now)
+	if err != nil {
+		e.t.Fatalf("studyDayWindow: %v", err)
+	}
+	rows, err := q.ListStatsDueForecastForUser(e.ctx, db.ListStatsDueForecastForUserParams{
+		UserID:        pgUUID(e.t, uid),
+		LocalDate:     pgtype.Date{Time: window.LocalDate, Valid: true},
+		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
+		WindowDays:    progressWindowDays,
+	})
+	if err != nil {
+		e.t.Fatalf("ListStatsDueForecastForUser: %v", err)
+	}
+	got := map[int32]int64{}
+	for _, r := range rows {
+		got[r.DayOffset] = r.DueCount
+	}
+	return got
+}
+
+// One card per case, replaced between cases, so a wrong bucket names the case that broke. The study
+// day is 2026-06-15 04:00 UTC to 2026-06-16 04:00 UTC, and now is 10:00.
+func TestListStatsDueForecastForUser_DayOffsets(t *testing.T) {
+	e := newStatsEnv(t)
+	deckID, cards := e.deck("ForecastDeck", 1)
+	_, uid := e.user()
+	e.grant(deckID, uid, true)
+	dayStart := time.Date(2026, 6, 15, 4, 0, 0, 0, time.UTC)
+	const excluded = -99
+	tests := []struct {
+		name        string
+		state       int
+		due         time.Time
+		suspended   bool
+		buriedUntil string
+		want        int32
+	}{
+		{"long overdue", 2, dayStart.AddDate(0, 0, -40), false, "", -1},
+		{"due just before today", 2, dayStart.Add(-time.Minute), false, "", -1},
+		{"due earlier today", 2, dayStart, false, "", 0},
+		{"due later today", 2, dayStart.Add(23 * time.Hour), false, "", 0},
+		{"learning, due today", 1, e.now.Add(10 * time.Minute), false, "", 0},
+		{"relearning, due tomorrow", 3, dayStart.Add(24 * time.Hour), false, "", 1},
+		{"last day of the window", 2, dayStart.AddDate(0, 0, 30).Add(-time.Minute), false, "", 29},
+		{"past the window", 2, dayStart.AddDate(0, 0, 30), false, "", excluded},
+		{"never answered but has a row", 0, dayStart.AddDate(0, 0, -3), false, "", excluded},
+		{"suspended", 2, e.now, true, "", excluded},
+		{"overdue, buried until tomorrow", 2, dayStart.AddDate(0, 0, -3), false, "2026-06-16", 1},
+		{"due after the bury ends", 2, dayStart.AddDate(0, 0, 5), false, "2026-06-16", 5},
+		{"overdue, bury ended today", 2, dayStart.AddDate(0, 0, -3), false, "2026-06-15", -1},
+		{"overdue, bury ended last week", 2, dayStart.AddDate(0, 0, -3), false, "2026-06-08", -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := e.tx.Exec(e.ctx, `DELETE FROM user_card_state WHERE user_id = $1`, uid); err != nil {
+				t.Fatalf("clear previous case: %v", err)
+			}
+			e.seedCardState(uid, cards[0], tt.state, tt.due, tt.suspended, tt.buriedUntil)
+			got := e.forecast(uid)
+			if tt.want == excluded {
+				if len(got) != 0 {
+					t.Errorf("forecast = %v, want the card left out", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[tt.want] != 1 {
+				t.Errorf("forecast = %v, want one card at offset %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// The access-control rows (§10.5) for the forecast, plus several cards summing into one day.
+func TestListStatsDueForecastForUser_Scope(t *testing.T) {
+	e := newStatsEnv(t)
+	aID, a := e.deck("ForecastA", 2)
+	bID, b := e.deck("ForecastB", 1)
+	viewOnlyID, viewOnly := e.deck("ForecastViewOnly", 1)
+	_, uid := e.user()
+	_, otherID := e.user()
+	e.grant(aID, uid, true)
+	e.grant(bID, uid, true)
+	e.grant(viewOnlyID, uid, false)
+	e.grant(aID, otherID, true)
+	for _, card := range []string{a[0], b[0], viewOnly[0]} {
+		e.seedCardState(uid, card, 2, e.now, false, "")
+	}
+	e.seedCardState(otherID, a[1], 2, e.now, false, "")
+
+	if got := e.forecast(uid); len(got) != 1 || got[0] != 2 {
+		t.Errorf("forecast = %v, want 2 cards today (decks A and B only)", got)
+	}
+}
+
+// A card answered today is not served again until the next study day, whatever its due time (the
+// queue's last_review < study_day_start rule), so a short learning step must not count as today.
+func TestListStatsDueForecastForUser_AnsweredToday(t *testing.T) {
+	e := newStatsEnv(t)
+	deckID, cards := e.deck("ForecastAnsweredDeck", 3)
+	_, uid := e.user()
+	e.grant(deckID, uid, true)
+	e.seedCardState(uid, cards[0], 1, e.now.Add(10*time.Minute), false, "") // learning step: tomorrow
+	e.seedCardState(uid, cards[1], 3, e.now.Add(-time.Minute), false, "")   // relearning step, passed: tomorrow
+	e.seedCardState(uid, cards[2], 2, e.now.AddDate(0, 0, 4), false, "")    // graduated: its own due day
+	if _, err := e.tx.Exec(e.ctx, `UPDATE user_card_state SET last_review = $2 WHERE user_id = $1`, uid, e.now.Add(-5*time.Minute)); err != nil {
+		t.Fatalf("set last_review: %v", err)
+	}
+	if got := e.forecast(uid); len(got) != 2 || got[1] != 2 || got[4] != 1 {
+		t.Errorf("forecast = %v, want 2 cards tomorrow and 1 at offset 4", got)
+	}
+}
+
+// A day with anything due must stay visible, and hoverable, next to a huge backlog.
+func TestForecastChart_SmallCountsStayVisible(t *testing.T) {
+	day := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
+	svg := string(forecastChartSVG(2000, []forecastDay{{Date: day, Due: 1}, {Date: day.AddDate(0, 0, 1)}}))
+	heights := regexp.MustCompile(`height="(\d+)" fill`).FindAllStringSubmatch(svg, -1)
+	if len(heights) != 3 {
+		t.Fatalf("bars = %d, want 3:\n%s", len(heights), svg)
+	}
+	if heights[1][1] == "0" {
+		t.Error("a day with 1 card due has a zero-height bar")
+	}
+	if heights[2][1] != "0" {
+		t.Errorf("an empty day has height %s, want 0", heights[2][1])
+	}
+}
+
+// Days are the learner's own study days. At 10:00 UTC on 06-15 it is 00:00 on 06-16 in Kiritimati,
+// still study day 06-15, which ends at 14:00 UTC.
+func TestListStatsDueForecastForUser_OwnStudyDay(t *testing.T) {
+	e := newStatsEnv(t)
+	deckID, cards := e.deck("ForecastZoneDeck", 1)
+	due := time.Date(2026, 6, 15, 20, 0, 0, 0, time.UTC)
+	for timezone, want := range map[string]int32{"UTC": 0, "Pacific/Kiritimati": 1} {
+		_, uid := e.user()
+		e.grant(deckID, uid, true)
+		setUserTimezone(t, e.ctx, e.tx, uid, timezone, 4)
+		e.seedCardState(uid, cards[0], 2, due, false, "")
+		if got := e.forecast(uid); len(got) != 1 || got[want] != 1 {
+			t.Errorf("%s: forecast = %v, want one card at offset %d", timezone, got, want)
+		}
+
+		// Buried the way POST /decks/{id}/cards/state does it: back tomorrow in every timezone,
+		// though the stored date is not the learner's local one.
+		q := db.New(e.tx)
+		until, err := studyTomorrow(e.ctx, q, pgUUID(t, uid), e.now)
+		if err != nil {
+			t.Fatalf("studyTomorrow: %v", err)
+		}
+		if _, err := e.tx.Exec(e.ctx, `UPDATE user_card_state SET due = $2 WHERE user_id = $1`, uid, e.now); err != nil {
+			t.Fatalf("set due: %v", err)
+		}
+		if _, err := q.UpsertUserCardStateSettings(e.ctx, db.UpsertUserCardStateSettingsParams{
+			UserID: pgUUID(t, uid), CardID: pgUUID(t, cards[0]),
+			BuriedUntil: pgtype.Timestamptz{Time: until, Valid: true},
+		}); err != nil {
+			t.Fatalf("bury: %v", err)
+		}
+		if got := e.forecast(uid); len(got) != 1 || got[1] != 1 {
+			t.Errorf("%s: forecast after bury = %v, want one card at offset 1", timezone, got)
+		}
+	}
+}
+
+func TestStatsRoute_ForecastChart(t *testing.T) {
+	e := newStatsEnv(t)
+	deckID, cards := e.deck("ForecastChartDeck", 4)
+	cookie, uid := e.user()
+	e.grant(deckID, uid, true)
+	e.seedCardState(uid, cards[0], 2, e.now.AddDate(0, 0, -10), false, "")
+	e.seedCardState(uid, cards[1], 2, e.now.AddDate(0, 0, -2), false, "")
+	e.seedCardState(uid, cards[2], 2, e.now, false, "")
+	e.seedCardState(uid, cards[3], 2, e.now.AddDate(0, 0, 29), false, "")
+
+	svgs := statsSvgRe.FindAllString(e.stats(cookie), -1)
+	if len(svgs) != 3 {
+		t.Fatalf("svg count = %d, want 3", len(svgs))
+	}
+	svg := svgs[0]
+	if got := strings.Count(svg, `class="bar"`); got != progressWindowDays {
+		t.Errorf("day bars = %d, want %d", got, progressWindowDays)
+	}
+	if got := strings.Count(svg, `class="bar overdue"`); got != 1 {
+		t.Errorf("overdue bars = %d, want 1", got)
+	}
+	for _, want := range []string{
+		"<title>Overdue: 2 due</title>", "<title>2026-06-15: 1 due</title>",
+		"<title>2026-06-16: 0 due</title>", "<title>2026-07-14: 1 due</title>",
+	} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("forecast chart missing %q:\n%s", want, svg)
 		}
 	}
 }
