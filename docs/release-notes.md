@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.29] - 2026-12-24
+## [0.3.30] - 2026-12-24
 
 ### New features
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
@@ -18,6 +18,8 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Study progress bar: See how far through today's cards you are, in a single deck or in Study All.
 - Report a problem in Study All: Tell a deck's editors about a bad card without leaving Study All.
 - Stats page: Your recall, pass rate, reviews and cards due, with charts.
+- Upcoming reviews: The Stats page now shows how many cards are due each day for the next 30 days,
+  and how many of your cards are new, being learned, in review or suspended.
 - Note preview: Editing a note now shows its preview, images included, as soon as the page opens.
 - Release notes: This page, and a bar that appears after an update.
 - Password reset links: An admin can generate a one-time link if you forget your password.

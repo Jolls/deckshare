@@ -74,6 +74,45 @@
 </section>
 
 <section>
+    <h2>Cards</h2>
+    <div class="table-scroll">
+    <table>
+        <thead>
+            <tr><th>Deck</th><th>New</th><th>Learning</th><th>Review</th><th>Relearning</th><th>Suspended</th></tr>
+        </thead>
+        <tbody>
+            {{with .CardsOverall}}
+            <tr id="cards-overall">
+                <td><strong>All decks</strong></td>
+                <td>{{.New}}</td>
+                <td>{{.Learning}}</td>
+                <td>{{.Review}}</td>
+                <td>{{.Relearning}}</td>
+                <td>{{.Suspended}}</td>
+            </tr>
+            {{end}}
+            {{range .Cards}}
+            <tr id="cards-{{.DeckID}}">
+                <td><a href="/decks/{{.DeckID}}">{{.Name}}</a></td>
+                <td>{{.New}}</td>
+                <td>{{.Learning}}</td>
+                <td>{{.Review}}</td>
+                <td>{{.Relearning}}</td>
+                <td>{{.Suspended}}</td>
+            </tr>
+            {{end}}
+        </tbody>
+    </table>
+    </div>
+</section>
+
+<section>
+    <h2>Upcoming reviews</h2>
+    {{.ForecastChart}}
+    <p><small>Cards you've already started, on the day they're due. New and suspended cards aren't included.</small></p>
+</section>
+
+<section>
     <h2>Reviews per day</h2>
     {{.ReviewsChart}}
 </section>
