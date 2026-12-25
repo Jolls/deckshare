@@ -116,7 +116,7 @@ func insertDueCardWithSchedule(t *testing.T, tx pgx.Tx, userID, cardID pgtype.UU
 }
 
 // insertReviewLogRow writes one review_log row directly with an explicit state_before, bypassing
-// GradeBatch -- used to test CountNewIntroducedToday's marker logic in isolation (#101 plan §0.2,
+// GradeBatch -- used to test CountStudiedToday's marker logic in isolation (#101 plan §0.2,
 // §0.3). Mirrors insertReviewLogFixtureRow (replay_test.go) but state_before is a parameter.
 func insertReviewLogRow(t *testing.T, tx pgx.Tx, userID, cardID pgtype.UUID, rating fsrs.Rating, reviewedAt time.Time, stateBefore int16) {
 	t.Helper()
@@ -132,16 +132,16 @@ func insertReviewLogRow(t *testing.T, tx pgx.Tx, userID, cardID pgtype.UUID, rat
 	}
 }
 
-func countNewIntroducedToday(t *testing.T, tx pgx.Tx, userID, deckID pgtype.UUID, window StudyDay) int64 {
+func countStudiedToday(t *testing.T, tx pgx.Tx, userID, deckID pgtype.UUID, window StudyDay) db.CountStudiedTodayRow {
 	t.Helper()
-	got, err := db.New(tx).CountNewIntroducedToday(context.Background(), db.CountNewIntroducedTodayParams{
+	got, err := db.New(tx).CountStudiedToday(context.Background(), db.CountStudiedTodayParams{
 		UserID:        userID,
 		DeckID:        deckID,
 		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
 		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
 	})
 	if err != nil {
-		t.Fatalf("CountNewIntroducedToday: %v", err)
+		t.Fatalf("CountStudiedToday: %v", err)
 	}
 	return got
 }
@@ -534,31 +534,61 @@ func TestBuildBatch_TotalExhaustionEdgeCase(t *testing.T) {
 	}
 }
 
-// TestCountNewIntroducedToday_LapseNotCounted: a review_log row carrying state_before = 2 (a
+// TestCountStudiedToday_SplitsByState: state_before 0 counts as introduced and 2 as reviewed, each
+// card once; learning answers (1, 3) and answers outside the study day count as neither.
+func TestCountStudiedToday_SplitsByState(t *testing.T) {
+	tx := beginTx(t)
+	f := seedFixture(t, tx)
+	cards := append([]pgtype.UUID{f.CardID}, seedCards(t, tx, f, 3)...)
+	window := testStudyDay(0)
+	for _, r := range []struct {
+		card        int
+		at          time.Time
+		stateBefore int16
+	}{
+		{0, window.Start, 0}, // the window's first instant is inside it
+		{0, window.Start.Add(time.Minute), 1},
+		{1, window.Start.Add(time.Hour), 2},
+		{1, window.Start.Add(2 * time.Hour), 2},
+		{1, window.Start.Add(3 * time.Hour), 3},
+		{2, window.Start.Add(time.Hour), 2},
+		{3, window.End, 0}, // and its last is not
+		{3, window.Start.Add(-time.Second), 2},
+	} {
+		insertReviewLogRow(t, tx, f.UserID, cards[r.card], fsrs.Good, r.at, r.stateBefore)
+	}
+
+	got := countStudiedToday(t, tx, f.UserID, f.DeckID, window)
+	if got.IntroducedCount != 1 || got.ReviewedCount != 2 {
+		t.Errorf("CountStudiedToday = %+v, want 1 introduced and 2 reviewed", got)
+	}
+}
+
+// TestCountStudiedToday_LapseNotIntroduced: a review_log row carrying state_before = 2 (a
 // lapse) leaves the day's introduction count untouched (#101 plan §7.6, plan finding §0.2).
-func TestCountNewIntroducedToday_LapseNotCounted(t *testing.T) {
+func TestCountStudiedToday_LapseNotIntroduced(t *testing.T) {
 	tx := beginTx(t)
 	f := seedFixture(t, tx)
 	window := testStudyDay(0)
 	insertReviewLogRow(t, tx, f.UserID, f.CardID, fsrs.Again, window.Start.Add(time.Hour), 2)
 
-	if got := countNewIntroducedToday(t, tx, f.UserID, f.DeckID, window); got != 0 {
-		t.Errorf("CountNewIntroducedToday = %d, want 0", got)
+	if got := countStudiedToday(t, tx, f.UserID, f.DeckID, window).IntroducedCount; got != 0 {
+		t.Errorf("IntroducedCount = %d, want 0", got)
 	}
 }
 
-// TestCountNewIntroducedToday_DuplicateRowsCountOnce: two state_before = 0 rows for the same card
+// TestCountStudiedToday_DuplicateRowsCountOnce: two state_before = 0 rows for the same card
 // (the out-of-order-replay shape, plan finding §0.3) consume exactly one of the allowance (#101
 // plan §7.7).
-func TestCountNewIntroducedToday_DuplicateRowsCountOnce(t *testing.T) {
+func TestCountStudiedToday_DuplicateRowsCountOnce(t *testing.T) {
 	tx := beginTx(t)
 	f := seedFixture(t, tx)
 	window := testStudyDay(0)
 	insertReviewLogRow(t, tx, f.UserID, f.CardID, fsrs.Good, window.Start.Add(time.Hour), 0)
 	insertReviewLogRow(t, tx, f.UserID, f.CardID, fsrs.Again, window.Start.Add(2*time.Hour), 0)
 
-	if got := countNewIntroducedToday(t, tx, f.UserID, f.DeckID, window); got != 1 {
-		t.Errorf("CountNewIntroducedToday = %d, want 1", got)
+	if got := countStudiedToday(t, tx, f.UserID, f.DeckID, window).IntroducedCount; got != 1 {
+		t.Errorf("IntroducedCount = %d, want 1", got)
 	}
 }
 

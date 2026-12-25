@@ -524,3 +524,33 @@ func TestListStudentProgressForDeck_UnansweredRowIsNew(t *testing.T) {
 		t.Errorf("stats page averages Recall over %d cards, want 1", n)
 	}
 }
+
+// sortStudents puts a student with no Recall last under the default order, and keeps input order for
+// ties under every order.
+func TestSortStudents(t *testing.T) {
+	recall := func(f float64) *float64 { return &f }
+	input := []studentProgressRow{
+		{Email: "d", Due: 1, Reviews: 5},
+		{Email: "b", Due: 3, Reviews: 5, Recall: recall(0.9)},
+		{Email: "c", Due: 3, Reviews: 9},
+		{Email: "a", Due: 2, Reviews: 1, Recall: recall(0.4)},
+		{Email: "e", Due: 1, Reviews: 9, Recall: recall(0.9)},
+	}
+	for _, tc := range []struct{ sortBy, want string }{
+		{"", "abedc"},
+		{"bogus", "abedc"},
+		{"due", "bcade"},
+		{"reviews", "cedba"},
+		{"name", "abcde"},
+	} {
+		students := append([]studentProgressRow(nil), input...)
+		sortStudents(students, tc.sortBy)
+		var got string
+		for _, s := range students {
+			got += s.Email
+		}
+		if got != tc.want {
+			t.Errorf("sort %q = %s, want %s", tc.sortBy, got, tc.want)
+		}
+	}
+}

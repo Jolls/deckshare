@@ -173,24 +173,14 @@ func BuildBatch(ctx context.Context, store db.DBTX, p fsrs.Params, userID, deckI
 	extraRounds int32) (Batch, error) {
 	q := db.New(store)
 
-	introduced, err := q.CountNewIntroducedToday(ctx, db.CountNewIntroducedTodayParams{
+	studied, err := q.CountStudiedToday(ctx, db.CountStudiedTodayParams{
 		UserID:        userID,
 		DeckID:        deckID,
 		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
 		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
 	})
 	if err != nil {
-		return Batch{}, fmt.Errorf("review: count new introduced today: %w", err)
-	}
-
-	reviewed, err := q.CountReviewedToday(ctx, db.CountReviewedTodayParams{
-		UserID:        userID,
-		DeckID:        deckID,
-		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
-		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
-	})
-	if err != nil {
-		return Batch{}, fmt.Errorf("review: count reviewed today: %w", err)
+		return Batch{}, fmt.Errorf("review: count studied today: %w", err)
 	}
 
 	queue, err := q.CountQueueForDeck(ctx, db.CountQueueForDeckParams{
@@ -207,7 +197,7 @@ func BuildBatch(ctx context.Context, store db.DBTX, p fsrs.Params, userID, deckI
 
 	s.NewPerDay += extraRounds * s.NewPerDay
 	s.RevPerDay += extraRounds * s.RevPerDay
-	newAllowance, dueAllowance, shares := FetchAllowances(s, cur.Shares, introduced, reviewed, queue.NewCount, queue.DueCount)
+	newAllowance, dueAllowance, shares := FetchAllowances(s, cur.Shares, studied.IntroducedCount, studied.ReviewedCount, queue.NewCount, queue.DueCount)
 	cur.Shares = shares
 
 	var batch Batch

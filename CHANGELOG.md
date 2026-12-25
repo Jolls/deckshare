@@ -8,6 +8,16 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.33] - 2026-12-24
+
+### Changed
+- `POST /import/ai` inserts a paste's notes and cards in two batches instead of about three round trips
+  per note ([#221](https://github.com/Jolls/deckshare/issues/221)).
+- `GET /decks/{id}` makes six queries instead of ten; the decks list and each study batch fetch make one
+  fewer ([#220](https://github.com/Jolls/deckshare/issues/220)).
+- Sorting uses the `slices` package throughout; nothing imports `sort`
+  ([#139](https://github.com/Jolls/deckshare/issues/139)).
+
 ## [0.3.32] - 2026-12-24
 
 ### Added

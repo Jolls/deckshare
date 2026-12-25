@@ -11,91 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countNewIntroducedToday = `-- name: CountNewIntroducedToday :one
-SELECT count(DISTINCT rl.card_id)::bigint AS introduced_count
-FROM review_log rl
-JOIN cards c       ON c.id = rl.card_id
-JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
-                   AND da.can_view AND da.can_study
-WHERE rl.user_id = $1
-  AND c.deck_id = $2
-  AND rl.state_before = 0
-  AND rl.reviewed_at >= $3::timestamptz
-  AND rl.reviewed_at <  $4::timestamptz
-`
-
-type CountNewIntroducedTodayParams struct {
-	UserID        pgtype.UUID
-	DeckID        pgtype.UUID
-	StudyDayStart pgtype.Timestamptz
-	StudyDayEnd   pgtype.Timestamptz
-}
-
-// New-card introductions inside the current study day, for one deck (#101). A card is introduced
-// by the one review that takes it out of FSRS state New, so review_log.state_before = 0 is the
-// exact marker: a lapse carries 2, a relearning step 3, a same-day learning-step repeat 1, and
-// none of them can be mistaken for an introduction. count(DISTINCT card_id), not count(*): the
-// out-of-order replay path (architecture.md §6) can leave two state_before = 0 rows for one card,
-// and a card is introduced once.
-func (q *Queries) CountNewIntroducedToday(ctx context.Context, arg CountNewIntroducedTodayParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countNewIntroducedToday,
-		arg.UserID,
-		arg.DeckID,
-		arg.StudyDayStart,
-		arg.StudyDayEnd,
-	)
-	var introduced_count int64
-	err := row.Scan(&introduced_count)
-	return introduced_count, err
-}
-
-const countNewIntroducedTodayForUser = `-- name: CountNewIntroducedTodayForUser :many
-SELECT c.deck_id                                     AS deck_id,
-       count(DISTINCT rl.card_id)::bigint            AS introduced_count
-FROM review_log rl
-JOIN cards c       ON c.id = rl.card_id
-JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
-                   AND da.can_view AND da.can_study
-WHERE rl.user_id = $1
-  AND rl.state_before = 0
-  AND rl.reviewed_at >= $2::timestamptz
-  AND rl.reviewed_at <  $3::timestamptz
-GROUP BY c.deck_id
-`
-
-type CountNewIntroducedTodayForUserParams struct {
-	UserID        pgtype.UUID
-	StudyDayStart pgtype.Timestamptz
-	StudyDayEnd   pgtype.Timestamptz
-}
-
-type CountNewIntroducedTodayForUserRow struct {
-	DeckID          pgtype.UUID
-	IntroducedCount int64
-}
-
-// Same as CountNewIntroducedToday, grouped by deck, for the /decks list (#137). One query for
-// every deck the user can view rather than one CountNewIntroducedToday call per row.
-func (q *Queries) CountNewIntroducedTodayForUser(ctx context.Context, arg CountNewIntroducedTodayForUserParams) ([]CountNewIntroducedTodayForUserRow, error) {
-	rows, err := q.db.Query(ctx, countNewIntroducedTodayForUser, arg.UserID, arg.StudyDayStart, arg.StudyDayEnd)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CountNewIntroducedTodayForUserRow
-	for rows.Next() {
-		var i CountNewIntroducedTodayForUserRow
-		if err := rows.Scan(&i.DeckID, &i.IntroducedCount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const countQueueForDeck = `-- name: CountQueueForDeck :one
 SELECT count(*) FILTER (WHERE COALESCE(ucs.state, 0) = 0) AS new_count,
        count(*) FILTER (WHERE ucs.state IN (1, 3))   AS learning_count,
@@ -235,81 +150,94 @@ func (q *Queries) CountQueueForUser(ctx context.Context, arg CountQueueForUserPa
 	return items, nil
 }
 
-const countReviewedToday = `-- name: CountReviewedToday :one
-SELECT count(DISTINCT rl.card_id)::bigint AS reviewed_count
+const countStudiedToday = `-- name: CountStudiedToday :one
+SELECT count(DISTINCT rl.card_id) FILTER (WHERE rl.state_before = 0)::bigint AS introduced_count,
+       count(DISTINCT rl.card_id) FILTER (WHERE rl.state_before = 2)::bigint AS reviewed_count
 FROM review_log rl
 JOIN cards c       ON c.id = rl.card_id
 JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
                    AND da.can_view AND da.can_study
 WHERE rl.user_id = $1
   AND c.deck_id = $2
-  AND rl.state_before = 2
+  AND rl.state_before IN (0, 2)
   AND rl.reviewed_at >= $3::timestamptz
   AND rl.reviewed_at <  $4::timestamptz
 `
 
-type CountReviewedTodayParams struct {
+type CountStudiedTodayParams struct {
 	UserID        pgtype.UUID
 	DeckID        pgtype.UUID
 	StudyDayStart pgtype.Timestamptz
 	StudyDayEnd   pgtype.Timestamptz
 }
 
-// Review-state (state=2) cards answered inside the current study day, for one deck (#115). Summed
-// with CountNewIntroducedToday's result by the caller (BuildBatch) to net against rev.perDay's
-// combined new+due total (#118). rl.state_before = 2 marks "this card was already in review state
-// when answered" -- the same marker ListDueCardsForStudy's rev_cutoff excludes past the allowance.
-// count(DISTINCT card_id), not count(*), for the same out-of-order replay reason as
-// CountNewIntroducedToday.
-func (q *Queries) CountReviewedToday(ctx context.Context, arg CountReviewedTodayParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countReviewedToday,
+type CountStudiedTodayRow struct {
+	IntroducedCount int64
+	ReviewedCount   int64
+}
+
+// Cards that used up today's allowance inside the current study day, for one deck, split by what
+// they were when answered. BuildBatch nets both against the deck's daily limits (#101, #115, #118).
+//
+// introduced_count: a card is introduced by the one review that takes it out of FSRS state New, so
+// review_log.state_before = 0 is the exact marker: a lapse carries 2, a relearning step 3, a
+// same-day learning-step repeat 1, and none of them can be mistaken for an introduction.
+// reviewed_count: state_before = 2 marks "already in review state when answered" -- the same marker
+// ListDueCardsForStudy's rev_cutoff excludes past the allowance.
+//
+// count(DISTINCT card_id), not count(*): the out-of-order replay path (architecture.md §6) can
+// leave two state_before = 0 rows for one card, and a card is introduced once.
+func (q *Queries) CountStudiedToday(ctx context.Context, arg CountStudiedTodayParams) (CountStudiedTodayRow, error) {
+	row := q.db.QueryRow(ctx, countStudiedToday,
 		arg.UserID,
 		arg.DeckID,
 		arg.StudyDayStart,
 		arg.StudyDayEnd,
 	)
-	var reviewed_count int64
-	err := row.Scan(&reviewed_count)
-	return reviewed_count, err
+	var i CountStudiedTodayRow
+	err := row.Scan(&i.IntroducedCount, &i.ReviewedCount)
+	return i, err
 }
 
-const countReviewedTodayForUser = `-- name: CountReviewedTodayForUser :many
-SELECT c.deck_id                                     AS deck_id,
-       count(DISTINCT rl.card_id)::bigint            AS reviewed_count
+const countStudiedTodayForUser = `-- name: CountStudiedTodayForUser :many
+SELECT c.deck_id AS deck_id,
+       count(DISTINCT rl.card_id) FILTER (WHERE rl.state_before = 0)::bigint AS introduced_count,
+       count(DISTINCT rl.card_id) FILTER (WHERE rl.state_before = 2)::bigint AS reviewed_count
 FROM review_log rl
 JOIN cards c       ON c.id = rl.card_id
 JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
                    AND da.can_view AND da.can_study
 WHERE rl.user_id = $1
-  AND rl.state_before = 2
+  AND rl.state_before IN (0, 2)
   AND rl.reviewed_at >= $2::timestamptz
   AND rl.reviewed_at <  $3::timestamptz
 GROUP BY c.deck_id
 `
 
-type CountReviewedTodayForUserParams struct {
+type CountStudiedTodayForUserParams struct {
 	UserID        pgtype.UUID
 	StudyDayStart pgtype.Timestamptz
 	StudyDayEnd   pgtype.Timestamptz
 }
 
-type CountReviewedTodayForUserRow struct {
-	DeckID        pgtype.UUID
-	ReviewedCount int64
+type CountStudiedTodayForUserRow struct {
+	DeckID          pgtype.UUID
+	IntroducedCount int64
+	ReviewedCount   int64
 }
 
-// Same as CountReviewedToday, grouped by deck, for the /decks list (#137). One query for every
-// deck the user can view rather than one CountReviewedToday call per row.
-func (q *Queries) CountReviewedTodayForUser(ctx context.Context, arg CountReviewedTodayForUserParams) ([]CountReviewedTodayForUserRow, error) {
-	rows, err := q.db.Query(ctx, countReviewedTodayForUser, arg.UserID, arg.StudyDayStart, arg.StudyDayEnd)
+// Same as CountStudiedToday, grouped by deck, for the /decks list (#137). One query for every deck
+// the user can view rather than one CountStudiedToday call per row.
+func (q *Queries) CountStudiedTodayForUser(ctx context.Context, arg CountStudiedTodayForUserParams) ([]CountStudiedTodayForUserRow, error) {
+	rows, err := q.db.Query(ctx, countStudiedTodayForUser, arg.UserID, arg.StudyDayStart, arg.StudyDayEnd)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CountReviewedTodayForUserRow
+	var items []CountStudiedTodayForUserRow
 	for rows.Next() {
-		var i CountReviewedTodayForUserRow
-		if err := rows.Scan(&i.DeckID, &i.ReviewedCount); err != nil {
+		var i CountStudiedTodayForUserRow
+		if err := rows.Scan(&i.DeckID, &i.IntroducedCount, &i.ReviewedCount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

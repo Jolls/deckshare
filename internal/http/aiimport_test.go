@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -191,3 +192,49 @@ func TestAIImportRoutes_AccessControl(t *testing.T) {
 	}
 }
 
+// #240's queue positions for a pasted batch: after the deck's existing cards, in paste order, then
+// ordinal order within a note.
+func TestAIImportRoutes_CardPositions(t *testing.T) {
+	tx := beginTx(t)
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	cookie := loginCookie(t, tx, a, testEmail(), "correct-horse-battery")
+	ctx := context.Background()
+
+	w := doRequest(handler, "POST", "/decks", "name=D", cookie, "http://example.com")
+	deckID := strings.TrimPrefix(w.Header().Get("Location"), "/decks/")
+	w = doRequest(handler, "POST", "/note-types", newClozeNoteTypeBody("ClozePositions"), cookie, "http://example.com")
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("create note type status = %d: %s", w.Code, w.Body.String())
+	}
+	var noteTypeID string
+	if err := tx.QueryRow(ctx, `SELECT id FROM note_types WHERE name = 'ClozePositions'`).Scan(&noteTypeID); err != nil {
+		t.Fatalf("lookup note type: %v", err)
+	}
+
+	for _, text := range []string{
+		`{"fields":["{{c1::first}}"]}`,
+		`{"fields":["{{c2::second}} {{c1::pasted}}"]}` + "\n" + `{"fields":["{{c1::third}}"]}`,
+	} {
+		body := url.Values{"deck_id": {deckID}, "note_type_id": {noteTypeID}, "text": {text}}
+		w = doRequest(handler, "POST", "/import/ai", body.Encode(), cookie, "http://example.com")
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("POST /import/ai status = %d: %s", w.Code, w.Body.String())
+		}
+	}
+
+	var got []string
+	if err := tx.QueryRow(ctx, `
+		SELECT array_agg(c.import_due_position || ' ' || (n.fields ->> 0) || ' #' || c.ordinal ORDER BY c.import_due_position, c.id)
+		FROM cards c JOIN notes n ON n.id = c.note_id WHERE c.deck_id = $1`, deckID).Scan(&got); err != nil {
+		t.Fatalf("read positions: %v", err)
+	}
+	want := []string{
+		"1 {{c1::first}} #0",
+		"2 {{c2::second}} {{c1::pasted}} #0",
+		"3 {{c2::second}} {{c1::pasted}} #1",
+		"4 {{c1::third}} #0",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("positions = %q, want %q", got, want)
+	}
+}

@@ -1205,3 +1205,59 @@ func TestDeckQueueCounts_UnansweredCardWithStateRow(t *testing.T) {
 		})
 	}
 }
+
+// The deck page's note/card line, "Progress visible to" disclosure (#87) and Flags badge.
+func TestDeckPage_HeaderCounts(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	ownerEmail, instructorEmail, studentEmail := testEmail(), testEmail(), testEmail()
+	owner := loginCookie(t, tx, a, ownerEmail, "correct-horse-battery")
+	instructor := loginCookie(t, tx, a, instructorEmail, "correct-horse-battery")
+	student := loginCookie(t, tx, a, studentEmail, "correct-horse-battery")
+	studentID := userID(t, ctx, tx, studentEmail)
+
+	deckID, cardID := setupOneCard(t, tx, handler, owner)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	exec(`INSERT INTO deck_access (deck_id, user_id, can_view, can_view_progress, can_view_flags) VALUES ($1, $2, true, true, true)`,
+		deckID, userID(t, ctx, tx, instructorEmail))
+	grantStudier(t, tx, deckID, studentID)
+	exec(`UPDATE deck_access SET can_view_progress = true, can_view_flags = true WHERE deck_id = $1 AND user_id = $2`,
+		deckID, userID(t, ctx, tx, ownerEmail))
+	// A second card on the one note, so the two counts differ.
+	exec(`INSERT INTO cards (note_id, template_id, ordinal, deck_id) SELECT note_id, template_id, 1, deck_id FROM cards WHERE id = $1`, cardID)
+	exec(`INSERT INTO card_flags (deck_id, card_id, flagged_by_user_id, comment, status) VALUES ($1, $2, $3, 'open one', 'open')`,
+		deckID, cardID, studentID)
+	exec(`INSERT INTO card_flags (deck_id, card_id, flagged_by_user_id, comment, status) VALUES ($1, $2, $3, 'old one', 'resolved')`,
+		deckID, cardID, studentID)
+
+	for _, tc := range []struct {
+		name       string
+		cookie     *http.Cookie
+		disclosure string
+		flags      bool
+	}{
+		{"owner", owner, "Progress visible to 1 instructor.", true},
+		{"instructor", instructor, "Progress visible to 1 instructor.", true},
+		{"student", student, "Progress visible to 2 instructors.", false},
+	} {
+		w := doRequest(handler, "GET", "/decks/"+deckID, "", tc.cookie, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: GET deck status = %d", tc.name, w.Code)
+		}
+		body := w.Body.String()
+		for _, want := range []string{"1 notes, 2 cards", tc.disclosure} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: deck page missing %q", tc.name, want)
+			}
+		}
+		if got := strings.Contains(body, "Flags (1)"); got != tc.flags {
+			t.Errorf("%s: Flags badge shown = %v, want %v", tc.name, got, tc.flags)
+		}
+	}
+}

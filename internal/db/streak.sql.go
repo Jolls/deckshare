@@ -67,7 +67,7 @@ type ListDecksGradedTodayRow struct {
 // (the deck a card was just buried or suspended in) if it is set. Either way only a deck with an
 // answer inside the current study day -- a late grade for an earlier day must not earn today's
 // points. used_allowance is whether any of event_ids consumed the daily limit (never-seen or review-state, the same markers as
-// CountNewIntroducedToday/CountReviewedToday): a requeued Again/Hard card carries 1 or 3 and never
+// CountStudiedToday): a requeued Again/Hard card carries 1 or 3 and never
 // does.
 func (q *Queries) ListDecksGradedToday(ctx context.Context, arg ListDecksGradedTodayParams) ([]ListDecksGradedTodayRow, error) {
 	rows, err := q.db.Query(ctx, listDecksGradedToday,

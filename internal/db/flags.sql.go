@@ -11,18 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countOpenFlagsForDeck = `-- name: CountOpenFlagsForDeck :one
-SELECT count(*) FROM card_flags WHERE deck_id = $1 AND status = 'open'
-`
-
-// Feeds the deck page's nav badge (deck.html), the same idea as CountOtherProgressViewers.
-func (q *Queries) CountOpenFlagsForDeck(ctx context.Context, deckID pgtype.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenFlagsForDeck, deckID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const getCardForFlag = `-- name: GetCardForFlag :one
 SELECT c.id, c.deck_id
 FROM cards c

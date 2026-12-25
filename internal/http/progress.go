@@ -1,11 +1,12 @@
 package http
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"html/template"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
@@ -220,25 +221,26 @@ func formatPercent(frac float64) string {
 // first" finds the weakest student *on the viewed page*, not deck-wide -- true for any classroom
 // that fits on one page, which is the common case this dashboard targets.
 func sortStudents(students []studentProgressRow, sortBy string) {
-	less := func(i, j int) bool {
-		a, b := students[i], students[j]
-		if a.Recall == nil {
-			return false
+	compare := func(a, b studentProgressRow) int {
+		switch {
+		case a.Recall == nil && b.Recall == nil:
+			return 0
+		case a.Recall == nil:
+			return 1
+		case b.Recall == nil:
+			return -1
 		}
-		if b.Recall == nil {
-			return true
-		}
-		return *a.Recall < *b.Recall
+		return cmp.Compare(*a.Recall, *b.Recall)
 	}
 	switch sortBy {
 	case "due":
-		less = func(i, j int) bool { return students[i].Due > students[j].Due }
+		compare = func(a, b studentProgressRow) int { return cmp.Compare(b.Due, a.Due) }
 	case "reviews":
-		less = func(i, j int) bool { return students[i].Reviews > students[j].Reviews }
+		compare = func(a, b studentProgressRow) int { return cmp.Compare(b.Reviews, a.Reviews) }
 	case "name":
-		less = func(i, j int) bool { return students[i].Email < students[j].Email }
+		compare = func(a, b studentProgressRow) int { return cmp.Compare(a.Email, b.Email) }
 	}
-	sort.SliceStable(students, less)
+	slices.SortStableFunc(students, compare)
 }
 
 // parsePositiveInt parses raw as a non-negative int, falling back to def on empty, unparseable,

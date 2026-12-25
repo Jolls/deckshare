@@ -143,14 +143,7 @@ func registerAIImportRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 			errs = append(errs, e.Error())
 		}
 
-		type preparedNote struct {
-			guid       string
-			fieldsJSON []byte
-			checksum   int64
-			tags       []string
-			desired    []db.DesiredCard
-		}
-		prepared := make([]preparedNote, 0, len(notes))
+		prepared := make([]db.NewNote, 0, len(notes))
 		for i, n := range notes {
 			fieldsJSON, checksum, ferr := validateNoteFields(n.Fields, len(fields))
 			if ferr != nil {
@@ -167,9 +160,17 @@ func registerAIImportRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 				serverError(w, r, gerr)
 				return
 			}
-			prepared = append(prepared, preparedNote{
-				guid: guid, fieldsJSON: fieldsJSON, checksum: checksum,
-				tags: dedupeTags(n.Tags), desired: desired,
+			prepared = append(prepared, db.NewNote{
+				Params: db.CreateNoteParams{
+					Guid:       guid,
+					Fields:     fieldsJSON,
+					Tags:       dedupeTags(n.Tags),
+					Checksum:   checksum,
+					UserID:     user.ID,
+					NoteTypeID: noteTypeID,
+					DeckID:     deckID,
+				},
+				Desired: desired,
 			})
 		}
 
@@ -184,19 +185,9 @@ func registerAIImportRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 		}
 		defer func() { _ = tx.Rollback(r.Context()) }()
 
-		for _, p := range prepared {
-			if _, err := db.CreateNoteWithCards(r.Context(), tx, db.CreateNoteParams{
-				Guid:       p.guid,
-				Fields:     p.fieldsJSON,
-				Tags:       p.tags,
-				Checksum:   p.checksum,
-				UserID:     user.ID,
-				NoteTypeID: noteTypeID,
-				DeckID:     deckID,
-			}, p.desired); err != nil {
-				serverError(w, r, err)
-				return
-			}
+		if err := db.CreateNotesWithCards(r.Context(), tx, prepared); err != nil {
+			serverError(w, r, err)
+			return
 		}
 		if !commitTx(w, r, tx) {
 			return

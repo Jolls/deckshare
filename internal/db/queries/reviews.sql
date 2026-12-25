@@ -343,68 +343,42 @@ WHERE sqlc.arg(new_remaining)::int > 0
 ORDER BY scored.sort_key, scored.card_id
 LIMIT sqlc.arg(batch_size);
 
--- New-card introductions inside the current study day, for one deck (#101). A card is introduced
--- by the one review that takes it out of FSRS state New, so review_log.state_before = 0 is the
--- exact marker: a lapse carries 2, a relearning step 3, a same-day learning-step repeat 1, and
--- none of them can be mistaken for an introduction. count(DISTINCT card_id), not count(*): the
--- out-of-order replay path (architecture.md §6) can leave two state_before = 0 rows for one card,
--- and a card is introduced once.
--- name: CountNewIntroducedToday :one
-SELECT count(DISTINCT rl.card_id)::bigint AS introduced_count
+-- Cards that used up today's allowance inside the current study day, for one deck, split by what
+-- they were when answered. BuildBatch nets both against the deck's daily limits (#101, #115, #118).
+--
+-- introduced_count: a card is introduced by the one review that takes it out of FSRS state New, so
+-- review_log.state_before = 0 is the exact marker: a lapse carries 2, a relearning step 3, a
+-- same-day learning-step repeat 1, and none of them can be mistaken for an introduction.
+-- reviewed_count: state_before = 2 marks "already in review state when answered" -- the same marker
+-- ListDueCardsForStudy's rev_cutoff excludes past the allowance.
+--
+-- count(DISTINCT card_id), not count(*): the out-of-order replay path (architecture.md §6) can
+-- leave two state_before = 0 rows for one card, and a card is introduced once.
+-- name: CountStudiedToday :one
+SELECT count(DISTINCT rl.card_id) FILTER (WHERE rl.state_before = 0)::bigint AS introduced_count,
+       count(DISTINCT rl.card_id) FILTER (WHERE rl.state_before = 2)::bigint AS reviewed_count
 FROM review_log rl
 JOIN cards c       ON c.id = rl.card_id
 JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = sqlc.arg(user_id)
                    AND da.can_view AND da.can_study
 WHERE rl.user_id = sqlc.arg(user_id)
   AND c.deck_id = sqlc.arg(deck_id)
-  AND rl.state_before = 0
+  AND rl.state_before IN (0, 2)
   AND rl.reviewed_at >= sqlc.arg(study_day_start)::timestamptz
   AND rl.reviewed_at <  sqlc.arg(study_day_end)::timestamptz;
 
--- Review-state (state=2) cards answered inside the current study day, for one deck (#115). Summed
--- with CountNewIntroducedToday's result by the caller (BuildBatch) to net against rev.perDay's
--- combined new+due total (#118). rl.state_before = 2 marks "this card was already in review state
--- when answered" -- the same marker ListDueCardsForStudy's rev_cutoff excludes past the allowance.
--- count(DISTINCT card_id), not count(*), for the same out-of-order replay reason as
--- CountNewIntroducedToday.
--- name: CountReviewedToday :one
-SELECT count(DISTINCT rl.card_id)::bigint AS reviewed_count
+-- Same as CountStudiedToday, grouped by deck, for the /decks list (#137). One query for every deck
+-- the user can view rather than one CountStudiedToday call per row.
+-- name: CountStudiedTodayForUser :many
+SELECT c.deck_id AS deck_id,
+       count(DISTINCT rl.card_id) FILTER (WHERE rl.state_before = 0)::bigint AS introduced_count,
+       count(DISTINCT rl.card_id) FILTER (WHERE rl.state_before = 2)::bigint AS reviewed_count
 FROM review_log rl
 JOIN cards c       ON c.id = rl.card_id
 JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = sqlc.arg(user_id)
                    AND da.can_view AND da.can_study
 WHERE rl.user_id = sqlc.arg(user_id)
-  AND c.deck_id = sqlc.arg(deck_id)
-  AND rl.state_before = 2
-  AND rl.reviewed_at >= sqlc.arg(study_day_start)::timestamptz
-  AND rl.reviewed_at <  sqlc.arg(study_day_end)::timestamptz;
-
--- Same as CountNewIntroducedToday, grouped by deck, for the /decks list (#137). One query for
--- every deck the user can view rather than one CountNewIntroducedToday call per row.
--- name: CountNewIntroducedTodayForUser :many
-SELECT c.deck_id                                     AS deck_id,
-       count(DISTINCT rl.card_id)::bigint            AS introduced_count
-FROM review_log rl
-JOIN cards c       ON c.id = rl.card_id
-JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = sqlc.arg(user_id)
-                   AND da.can_view AND da.can_study
-WHERE rl.user_id = sqlc.arg(user_id)
-  AND rl.state_before = 0
-  AND rl.reviewed_at >= sqlc.arg(study_day_start)::timestamptz
-  AND rl.reviewed_at <  sqlc.arg(study_day_end)::timestamptz
-GROUP BY c.deck_id;
-
--- Same as CountReviewedToday, grouped by deck, for the /decks list (#137). One query for every
--- deck the user can view rather than one CountReviewedToday call per row.
--- name: CountReviewedTodayForUser :many
-SELECT c.deck_id                                     AS deck_id,
-       count(DISTINCT rl.card_id)::bigint            AS reviewed_count
-FROM review_log rl
-JOIN cards c       ON c.id = rl.card_id
-JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = sqlc.arg(user_id)
-                   AND da.can_view AND da.can_study
-WHERE rl.user_id = sqlc.arg(user_id)
-  AND rl.state_before = 2
+  AND rl.state_before IN (0, 2)
   AND rl.reviewed_at >= sqlc.arg(study_day_start)::timestamptz
   AND rl.reviewed_at <  sqlc.arg(study_day_end)::timestamptz
 GROUP BY c.deck_id;

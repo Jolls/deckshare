@@ -2,12 +2,13 @@ package apkg
 
 import (
 	"archive/zip"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 
 	"golang.org/x/text/unicode/norm"
@@ -90,10 +91,10 @@ func collectMedia(z *zip.Reader, idx map[string]string, limits ArchiveLimits, bu
 	for k := range idx {
 		indices = append(indices, k)
 	}
-	sort.Slice(indices, func(i, j int) bool {
-		ni, _ := strconv.Atoi(indices[i])
-		nj, _ := strconv.Atoi(indices[j])
-		return ni < nj
+	slices.SortFunc(indices, func(a, b string) int {
+		na, _ := strconv.Atoi(a)
+		nb, _ := strconv.Atoi(b)
+		return cmp.Compare(na, nb)
 	})
 
 	var media []IrMedia

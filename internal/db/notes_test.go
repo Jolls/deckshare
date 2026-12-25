@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -316,5 +317,130 @@ func TestMoveNote_DeniedWithoutTargetAccess(t *testing.T) {
 	err := MoveNote(ctx, tx, owner1, note, d2)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("MoveNote error = %v, want pgx.ErrNoRows", err)
+	}
+}
+
+// roundTripTx counts the calls that reach the database through it.
+type roundTripTx struct {
+	pgx.Tx
+	calls int
+}
+
+func (c *roundTripTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.calls++
+	return c.Tx.Exec(ctx, sql, args...)
+}
+
+func (c *roundTripTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	c.calls++
+	return c.Tx.Query(ctx, sql, args...)
+}
+
+func (c *roundTripTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	c.calls++
+	return c.Tx.QueryRow(ctx, sql, args...)
+}
+
+func (c *roundTripTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	c.calls++
+	return c.Tx.SendBatch(ctx, b)
+}
+
+// newNotes builds n one-card notes for CreateNotesWithCards.
+func newNotes(n int, user, noteType, deck, template pgtype.UUID) []NewNote {
+	notes := make([]NewNote, n)
+	for i := range notes {
+		notes[i] = NewNote{
+			Params: CreateNoteParams{
+				Guid: fmt.Sprintf("batch-%d", nextSeq()), Fields: []byte(`["Q","A"]`), Tags: []string{}, Checksum: 1,
+				UserID: user, NoteTypeID: noteType, DeckID: deck,
+			},
+			Desired: []DesiredCard{{Ordinal: 0, TemplateID: template}},
+		}
+	}
+	return notes
+}
+
+// #221: a 500-note paste must not cost 500 times what one note does.
+func TestCreateNotesWithCards_FixedRoundTrips(t *testing.T) {
+	tx := beginTx(t)
+	user := mustUser(t, tx)
+	deck := mustDeck(t, tx, user)
+	mustDeckAccess(t, tx, deck, user, fullAccess())
+	noteType := mustNoteType(t, tx, user)
+	template := mustTemplate(t, tx, noteType, 0)
+
+	calls := func(n int) int {
+		c := &roundTripTx{Tx: tx}
+		if err := CreateNotesWithCards(context.Background(), c, newNotes(n, user, noteType, deck, template)); err != nil {
+			t.Fatalf("CreateNotesWithCards(%d notes): %v", n, err)
+		}
+		return c.calls
+	}
+	few, many := calls(2), calls(20)
+	if few != many {
+		t.Errorf("2 notes took %d calls and 20 took %d, want the same", few, many)
+	}
+	if got := countRows(t, tx, `SELECT count(*) FROM notes WHERE deck_id = $1`, deck); got != 22 {
+		t.Errorf("deck has %d notes, want 22", got)
+	}
+}
+
+func TestCreateNotesWithCards_NoCardsWritesNothing(t *testing.T) {
+	tx := beginTx(t)
+	user := mustUser(t, tx)
+	deck := mustDeck(t, tx, user)
+	mustDeckAccess(t, tx, deck, user, fullAccess())
+	noteType := mustNoteType(t, tx, user)
+	notes := newNotes(3, user, noteType, deck, mustTemplate(t, tx, noteType, 0))
+	notes[2].Desired = nil
+
+	if err := CreateNotesWithCards(context.Background(), tx, notes); !errors.Is(err, ErrNoCards) {
+		t.Errorf("err = %v, want ErrNoCards", err)
+	}
+	if got := countRows(t, tx, `SELECT count(*) FROM notes WHERE deck_id = $1`, deck); got != 0 {
+		t.Errorf("deck has %d notes, want 0", got)
+	}
+}
+
+// An imported note type can hold two templates with one ordinal. Such a note gets one card, on the
+// last of them, as SyncNoteCards gives it.
+func TestCreateNotesWithCards_DuplicateOrdinalMakesOneCard(t *testing.T) {
+	tx := beginTx(t)
+	user := mustUser(t, tx)
+	deck := mustDeck(t, tx, user)
+	mustDeckAccess(t, tx, deck, user, fullAccess())
+	noteType := mustNoteType(t, tx, user)
+	first, last := mustTemplate(t, tx, noteType, 0), mustTemplate(t, tx, noteType, 0)
+	notes := newNotes(1, user, noteType, deck, first)
+	notes[0].Desired = append(notes[0].Desired, DesiredCard{Ordinal: 0, TemplateID: last})
+
+	if err := CreateNotesWithCards(context.Background(), tx, notes); err != nil {
+		t.Fatalf("CreateNotesWithCards: %v", err)
+	}
+	var got []pgtype.UUID
+	if err := tx.QueryRow(context.Background(), `SELECT array_agg(template_id) FROM cards WHERE deck_id = $1`, deck).Scan(&got); err != nil {
+		t.Fatalf("read cards: %v", err)
+	}
+	if len(got) != 1 || got[0] != last {
+		t.Errorf("card templates = %v, want only %v", got, last)
+	}
+}
+
+func TestCreateNotesWithCards_RequiresCanEditContent(t *testing.T) {
+	tx := beginTx(t)
+	owner, viewer := mustUser(t, tx), mustUser(t, tx)
+	deck := mustDeck(t, tx, owner)
+	access := fullAccess()
+	access.canEditContent = false
+	mustDeckAccess(t, tx, deck, viewer, access)
+	noteType := mustNoteType(t, tx, viewer)
+
+	err := CreateNotesWithCards(context.Background(), tx, newNotes(2, viewer, noteType, deck, mustTemplate(t, tx, noteType, 0)))
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("err = %v, want pgx.ErrNoRows", err)
+	}
+	if got := countRows(t, tx, `SELECT count(*) FROM notes WHERE deck_id = $1`, deck); got != 0 {
+		t.Errorf("deck has %d notes, want 0", got)
 	}
 }

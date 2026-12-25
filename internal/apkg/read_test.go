@@ -5,10 +5,11 @@ package apkg
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"math"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -396,12 +397,12 @@ func assertIRMatches(t *testing.T, got, want *IrCollection) {
 
 func sortedNoteTypes(nts []IrNoteType) []IrNoteType {
 	out := append([]IrNoteType(nil), nts...)
-	sort.Slice(out, func(i, j int) bool { return out[i].AnkiID < out[j].AnkiID })
+	slices.SortFunc(out, func(a, b IrNoteType) int { return cmp.Compare(a.AnkiID, b.AnkiID) })
 	return out
 }
 
 func sortedDecks(ds []IrDeck) []IrDeck {
 	out := append([]IrDeck(nil), ds...)
-	sort.Slice(out, func(i, j int) bool { return out[i].AnkiID < out[j].AnkiID })
+	slices.SortFunc(out, func(a, b IrDeck) int { return cmp.Compare(a.AnkiID, b.AnkiID) })
 	return out
 }

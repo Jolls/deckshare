@@ -59,7 +59,7 @@ func deckQueueCounts(ctx context.Context, q *db.Queries, userID, deckID pgtype.U
 	if err != nil {
 		return queueCounts{}, err
 	}
-	introducedToday, err := q.CountNewIntroducedToday(ctx, db.CountNewIntroducedTodayParams{
+	studied, err := q.CountStudiedToday(ctx, db.CountStudiedTodayParams{
 		UserID:        userID,
 		DeckID:        deckID,
 		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
@@ -68,16 +68,7 @@ func deckQueueCounts(ctx context.Context, q *db.Queries, userID, deckID pgtype.U
 	if err != nil {
 		return queueCounts{}, err
 	}
-	reviewedToday, err := q.CountReviewedToday(ctx, db.CountReviewedTodayParams{
-		UserID:        userID,
-		DeckID:        deckID,
-		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
-		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
-	})
-	if err != nil {
-		return queueCounts{}, err
-	}
-	return newQueueCounts(row, introducedToday, reviewedToday, s), nil
+	return newQueueCounts(row, studied.IntroducedCount, studied.ReviewedCount, s), nil
 }
 
 // userQueueCounts is queueCounts for every deck in presets (deck id -> decks.preset), plus the total
@@ -106,7 +97,7 @@ func userQueueCounts(ctx context.Context, q *db.Queries, userID pgtype.UUID, pre
 	if err != nil {
 		return nil, 0, err
 	}
-	introducedRows, err := q.CountNewIntroducedTodayForUser(ctx, db.CountNewIntroducedTodayForUserParams{
+	studiedRows, err := q.CountStudiedTodayForUser(ctx, db.CountStudiedTodayForUserParams{
 		UserID:        userID,
 		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
 		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
@@ -114,28 +105,16 @@ func userQueueCounts(ctx context.Context, q *db.Queries, userID pgtype.UUID, pre
 	if err != nil {
 		return nil, 0, err
 	}
-	introduced := make(map[pgtype.UUID]int64, len(introducedRows))
-	for _, row := range introducedRows {
-		introduced[row.DeckID] = row.IntroducedCount
-	}
-	reviewedRows, err := q.CountReviewedTodayForUser(ctx, db.CountReviewedTodayForUserParams{
-		UserID:        userID,
-		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
-		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
-	})
-	if err != nil {
-		return nil, 0, err
-	}
-	reviewed := make(map[pgtype.UUID]int64, len(reviewedRows))
-	for _, row := range reviewedRows {
-		reviewed[row.DeckID] = row.ReviewedCount
+	studied := make(map[pgtype.UUID]db.CountStudiedTodayForUserRow, len(studiedRows))
+	for _, row := range studiedRows {
+		studied[row.DeckID] = row
 	}
 	counts := make(map[pgtype.UUID]queueCounts, len(rows))
 	var totalLeft int64
 	for _, row := range rows {
 		c := newQueueCounts(db.CountQueueForDeckRow{
 			NewCount: row.NewCount, LearningCount: row.LearningCount, DueCount: row.DueCount,
-		}, introduced[row.DeckID], reviewed[row.DeckID], settingsByDeck[row.DeckID])
+		}, studied[row.DeckID].IntroducedCount, studied[row.DeckID].ReviewedCount, settingsByDeck[row.DeckID])
 		counts[row.DeckID] = c
 		totalLeft += c.Left
 	}
@@ -232,11 +211,6 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 		if handleQueryErrPage(w, r, pages, user, err) {
 			return
 		}
-		counts, err := q.CountDeckContents(r.Context(), db.CountDeckContentsParams{DeckID: deckID, UserID: user.ID})
-		if err != nil {
-			serverError(w, r, err)
-			return
-		}
 		notesCursor, ok := decodeNoteCursor(r.URL.Query().Get("notesCursor"))
 		if !ok {
 			badRequest(w)
@@ -280,21 +254,6 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			serverError(w, r, err)
 			return
 		}
-		// The disclosure line (#87 §0.4): how many other users can see this viewer's progress on
-		// this deck. Not gated on deck.CanViewProgress -- it is about who can see the *viewer's*
-		// progress, not whether the viewer themselves holds the flag.
-		otherProgressViewers, err := q.CountOtherProgressViewers(r.Context(), db.CountOtherProgressViewersParams{UserID: user.ID, DeckID: deckID})
-		if err != nil {
-			serverError(w, r, err)
-			return
-		}
-		// Feeds the Flags nav badge (deck.html), gated there on CanViewFlags -- queried
-		// unconditionally, same as otherProgressViewers above, rather than branching on the flag.
-		openFlags, err := q.CountOpenFlagsForDeck(r.Context(), deckID)
-		if err != nil {
-			serverError(w, r, err)
-			return
-		}
 		classDays, unassignedNotes, err := deckClassDays(r.Context(), q, user.ID, deckID, calendar, classDay)
 		if err != nil {
 			serverError(w, r, err)
@@ -306,16 +265,14 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			return
 		}
 		render(w, pages["deck"], http.StatusOK, map[string]any{
-			"User": user, "Deck": deck, "Counts": counts, "Notes": noteRows,
+			"User": user, "Deck": deck, "Notes": noteRows,
 			"ClassDays": classDays, "UnassignedNotes": unassignedNotes,
 			"CurrentClassDay": classDay, "NextUnlock": unlock,
 			"HasMoreNotes": hasMoreNotes, "NextNotesCursor": nextNotesCursor,
-			"NotesCursor":          encodeNoteCursor(notesCursor),
-			"NotesPaged":           !notesCursor.atStart,
-			"DesiredRetention":     params.DesiredRetention(),
-			"OtherProgressViewers": otherProgressViewers,
-			"OpenFlags":            openFlags,
-			"Queue":                queue,
+			"NotesCursor":      encodeNoteCursor(notesCursor),
+			"NotesPaged":       !notesCursor.atStart,
+			"DesiredRetention": params.DesiredRetention(),
+			"Queue":            queue,
 		})
 	})))
 

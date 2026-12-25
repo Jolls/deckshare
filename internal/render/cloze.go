@@ -3,7 +3,7 @@ package render
 import (
 	"html"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -115,7 +115,7 @@ func ClozeOrdinals(fields []string) []int32 {
 	for n := range seen {
 		ordinals = append(ordinals, n)
 	}
-	sort.Slice(ordinals, func(i, j int) bool { return ordinals[i] < ordinals[j] })
+	slices.Sort(ordinals)
 	return ordinals
 }
 

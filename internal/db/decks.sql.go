@@ -11,51 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countDeckContents = `-- name: CountDeckContents :one
-SELECT (SELECT count(*) FROM notes n WHERE n.deck_id = $1) AS note_count,
-       (SELECT count(*) FROM cards c WHERE c.deck_id = $1) AS card_count
-FROM deck_access da
-WHERE da.deck_id = $1 AND da.user_id = $2 AND da.can_view
-`
-
-type CountDeckContentsParams struct {
-	DeckID pgtype.UUID
-	UserID pgtype.UUID
-}
-
-type CountDeckContentsRow struct {
-	NoteCount int64
-	CardCount int64
-}
-
-func (q *Queries) CountDeckContents(ctx context.Context, arg CountDeckContentsParams) (CountDeckContentsRow, error) {
-	row := q.db.QueryRow(ctx, countDeckContents, arg.DeckID, arg.UserID)
-	var i CountDeckContentsRow
-	err := row.Scan(&i.NoteCount, &i.CardCount)
-	return i, err
-}
-
-const countOtherProgressViewers = `-- name: CountOtherProgressViewers :one
-SELECT count(*) FILTER (WHERE user_id <> $1) AS viewer_count
-FROM deck_access
-WHERE deck_id = $2 AND can_view_progress
-`
-
-type CountOtherProgressViewersParams struct {
-	UserID pgtype.UUID
-	DeckID pgtype.UUID
-}
-
-// The disclosure line on the deck page (#87 §0.4): how many users, other than the viewer, hold
-// can_view_progress on this deck. Not authorised on its own -- the caller already holds can_view
-// via GetDeckForUser before rendering the page this feeds.
-func (q *Queries) CountOtherProgressViewers(ctx context.Context, arg CountOtherProgressViewersParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOtherProgressViewers, arg.UserID, arg.DeckID)
-	var viewer_count int64
-	err := row.Scan(&viewer_count)
-	return viewer_count, err
-}
-
 const createDeck = `-- name: CreateDeck :one
 INSERT INTO decks (owner_id, name, description) VALUES ($1, $2, $3) RETURNING id, owner_id, name, description, preset, created_at, modified_at, anki_id
 `
@@ -155,7 +110,12 @@ func (q *Queries) GetDeckForSettingsEdit(ctx context.Context, arg GetDeckForSett
 
 const getDeckForUser = `-- name: GetDeckForUser :one
 SELECT d.id, d.owner_id, d.name, d.description, d.preset, d.created_at, d.modified_at, d.anki_id, da.can_edit_content, da.can_edit_settings, da.can_manage_access, da.can_view_progress,
-       da.can_view_flags, da.can_study
+       da.can_view_flags, da.can_study,
+       (SELECT count(*) FROM notes n WHERE n.deck_id = d.id) AS note_count,
+       (SELECT count(*) FROM cards c WHERE c.deck_id = d.id) AS card_count,
+       (SELECT count(*) FROM deck_access da2
+        WHERE da2.deck_id = d.id AND da2.can_view_progress AND da2.user_id <> da.user_id) AS other_progress_viewers,
+       (SELECT count(*) FROM card_flags cf WHERE cf.deck_id = d.id AND cf.status = 'open') AS open_flags
 FROM decks d
 JOIN deck_access da ON da.deck_id = d.id AND da.user_id = $1 AND da.can_view
 WHERE d.id = $2
@@ -167,24 +127,31 @@ type GetDeckForUserParams struct {
 }
 
 type GetDeckForUserRow struct {
-	ID              pgtype.UUID
-	OwnerID         pgtype.UUID
-	Name            string
-	Description     string
-	Preset          []byte
-	CreatedAt       pgtype.Timestamptz
-	ModifiedAt      pgtype.Timestamptz
-	AnkiID          pgtype.Int8
-	CanEditContent  bool
-	CanEditSettings bool
-	CanManageAccess bool
-	CanViewProgress bool
-	CanViewFlags    bool
-	CanStudy        bool
+	ID                   pgtype.UUID
+	OwnerID              pgtype.UUID
+	Name                 string
+	Description          string
+	Preset               []byte
+	CreatedAt            pgtype.Timestamptz
+	ModifiedAt           pgtype.Timestamptz
+	AnkiID               pgtype.Int8
+	CanEditContent       bool
+	CanEditSettings      bool
+	CanManageAccess      bool
+	CanViewProgress      bool
+	CanViewFlags         bool
+	CanStudy             bool
+	NoteCount            int64
+	CardCount            int64
+	OtherProgressViewers int64
+	OpenFlags            int64
 }
 
 // can_study added for #223's per-note suspend control (deck.html), gated independently of
 // can_edit_content -- a can_study-only viewer (a student on a shared deck) needs it too.
+// The deck page's counts ride along (#220). other_progress_viewers is the disclosure line (#87
+// §0.4): how many users other than the viewer hold can_view_progress, whether or not the viewer
+// does. open_flags feeds the Flags nav badge, which deck.html gates on can_view_flags.
 func (q *Queries) GetDeckForUser(ctx context.Context, arg GetDeckForUserParams) (GetDeckForUserRow, error) {
 	row := q.db.QueryRow(ctx, getDeckForUser, arg.UserID, arg.DeckID)
 	var i GetDeckForUserRow
@@ -203,6 +170,10 @@ func (q *Queries) GetDeckForUser(ctx context.Context, arg GetDeckForUserParams) 
 		&i.CanViewProgress,
 		&i.CanViewFlags,
 		&i.CanStudy,
+		&i.NoteCount,
+		&i.CardCount,
+		&i.OtherProgressViewers,
+		&i.OpenFlags,
 	)
 	return i, err
 }

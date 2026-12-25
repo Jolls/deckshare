@@ -247,7 +247,7 @@ WITH roster AS (
     GROUP BY r.user_id
 ), reviewstats AS (
     -- Pass rate 30d / Reviews 30d (§1.1): review-state answers only, matching what
-    -- CountReviewedToday (reviews.sql) already treats as a review.
+    -- CountStudiedToday's reviewed_count (reviews.sql) already treats as a review.
     SELECT r.user_id,
            count(*) FILTER (WHERE rl.rating > 1) AS pass_count,
            count(*)                              AS review_count

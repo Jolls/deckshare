@@ -2,9 +2,10 @@ package review
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -133,23 +134,20 @@ func duplicateOf(ctx context.Context, q *db.Queries, userID, cardID pgtype.UUID)
 	return after, StatusDuplicate, nil
 }
 
-// beforeInLogOrder reports whether (aAt, aID) sorts before (bAt, bID) under review_log's own
+// compareLogOrder orders (aAt, aID) against (bAt, bID), cmp.Compare-style, under review_log's own
 // ordering -- ORDER BY reviewed_at, id, which is what ListReviewLogForCard returns and what
 // replayStates requires of its input. One definition, so the in-batch sort and insertSorted's
 // binary search cannot disagree about it.
-func beforeInLogOrder(aAt time.Time, aID pgtype.UUID, bAt time.Time, bID pgtype.UUID) bool {
-	if !aAt.Equal(bAt) {
-		return aAt.Before(bAt)
-	}
-	return bytes.Compare(aID.Bytes[:], bID.Bytes[:]) < 0
+func compareLogOrder(aAt time.Time, aID pgtype.UUID, bAt time.Time, bID pgtype.UUID) int {
+	return cmp.Or(aAt.Compare(bAt), bytes.Compare(aID.Bytes[:], bID.Bytes[:]))
 }
 
 // insertSorted inserts ev into rows (already sorted by (ReviewedAt, ID)) at its correct position,
 // tie-broken on ID bytes to match ORDER BY reviewed_at, id in ListReviewLogForCard. Returns the
 // merged slice and ev's index in it.
 func insertSorted(rows []LoggedReview, ev LoggedReview) ([]LoggedReview, int) {
-	idx := sort.Search(len(rows), func(i int) bool {
-		return beforeInLogOrder(ev.ReviewedAt, ev.ID, rows[i].ReviewedAt, rows[i].ID)
+	idx, _ := slices.BinarySearchFunc(rows, ev, func(a, b LoggedReview) int {
+		return compareLogOrder(a.ReviewedAt, a.ID, b.ReviewedAt, b.ID)
 	})
 	merged := make([]LoggedReview, len(rows)+1)
 	copy(merged, rows[:idx])
@@ -303,8 +301,8 @@ func GradeBatch(ctx context.Context, tx pgx.Tx, userID pgtype.UUID, now time.Tim
 	}
 
 	// Apply in reviewed_at order so two grades of the same card in one batch converge correctly.
-	sort.Slice(fresh, func(i, j int) bool {
-		return beforeInLogOrder(fresh[i].ReviewedAt, fresh[i].ID, fresh[j].ReviewedAt, fresh[j].ID)
+	slices.SortFunc(fresh, func(a, b Event) int {
+		return compareLogOrder(a.ReviewedAt, a.ID, b.ReviewedAt, b.ID)
 	})
 
 	for _, ev := range fresh {

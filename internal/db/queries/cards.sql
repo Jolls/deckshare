@@ -5,9 +5,9 @@
 -- name: ListCardsForNoteForUpdate :many
 SELECT id, ordinal, template_id, deck_id FROM cards WHERE note_id = $1 ORDER BY ordinal FOR UPDATE;
 
--- Called once per card in the create set (§0.3's "create" batch is small -- at most one row
--- per template/cloze ordinal) rather than as a single multi-row statement: sqlc's query
+-- Called once per card in the create set rather than as a single multi-row statement: sqlc's query
 -- analyzer cannot resolve a two-array unnest(...) without a live database catalog.
+-- CreateNotesWithCards queues it in a pgx.Batch (#221).
 --
 -- A card created in DeckShare joins the end of its deck's new-card queue (#240): the deck's
 -- highest import_due_position + 1, or 1 for a deck with none. Without this it stayed NULL and
