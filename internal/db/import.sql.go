@@ -190,7 +190,6 @@ func (q *Queries) CreateImportedTemplate(ctx context.Context, arg CreateImported
 }
 
 const getDeckByOwnerAndName = `-- name: GetDeckByOwnerAndName :one
-
 SELECT id, owner_id, name, description, preset, created_at, modified_at, anki_id FROM decks WHERE owner_id = $1 AND name = $2
 `
 
@@ -199,8 +198,6 @@ type GetDeckByOwnerAndNameParams struct {
 	Name    string
 }
 
-// Import (#58). Every statement here is called only from internal/apkg/dbwrite.go, inside the
-// one transaction an import runs in.
 func (q *Queries) GetDeckByOwnerAndName(ctx context.Context, arg GetDeckByOwnerAndNameParams) (Deck, error) {
 	row := q.db.QueryRow(ctx, getDeckByOwnerAndName, arg.OwnerID, arg.Name)
 	var i Deck
@@ -321,6 +318,21 @@ func (q *Queries) InsertImportedReviewLog(ctx context.Context, arg InsertImporte
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const lockImport = `-- name: LockImport :exec
+
+SELECT pg_advisory_xact_lock(1, hashtext($1::uuid::text))
+`
+
+// Import (#58). Every statement here is called only from internal/apkg/dbwrite.go, inside the
+// one transaction an import runs in.
+// Makes one user's imports run one after another (#347): each looks decks and note types up by name
+// before creating them, so two at once would both try to create the same ones. Held to commit or
+// rollback. The two-integer form is a separate key space from LockCardForGrade's bigint keys.
+func (q *Queries) LockImport(ctx context.Context, ownerID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockImport, ownerID)
+	return err
 }
 
 const seedImportedUserCardState = `-- name: SeedImportedUserCardState :execrows

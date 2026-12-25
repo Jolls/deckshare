@@ -26,7 +26,14 @@ func respondJSON(w http.ResponseWriter, status int, body any) {
 // serverError writes the generic 500 response for an unexpected error and logs the cause. The
 // client-facing body is unchanged and never carries err -- §2.7 and CLAUDE.md §10.1: the error
 // detail goes to the operator, never to the caller.
+//
+// Text Postgres can't store came from the request, so that one is a 400 and isn't logged (#350).
+// Checked here because any route that passes text to a query can hit it.
 func serverError(w http.ResponseWriter, r *http.Request, err error) {
+	if db.IsInvalidText(err) {
+		badRequest(w)
+		return
+	}
 	user, _ := auth.UserFromContext(r.Context())
 	slog.Error("server error",
 		"method", r.Method,

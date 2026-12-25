@@ -103,7 +103,8 @@ func writeOutputRulesBlock(b *strings.Builder, fieldCount int) {
 	b.WriteString("- One JSON object per line (NDJSON) -- do not wrap the lines in a JSON array.\n")
 	b.WriteString("- Output only these lines: no prose before or after, no markdown code fence, no numbering.\n")
 	fmt.Fprintf(b, "- \"fields\" must have exactly %d values, in the field order above.\n", fieldCount)
-	b.WriteString("- \"tags\" is optional; omit it, or leave it empty, if a card has no tags.\n")
+	b.WriteString("- \"tags\" is optional; omit it, or leave it empty, if a card has no tags. " +
+		"A tag can't contain spaces: join its words with underscores, like heart_failure.\n")
 }
 
 func writeClozeSyntaxBlock(b *strings.Builder) {

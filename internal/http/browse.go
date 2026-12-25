@@ -32,7 +32,8 @@ func registerBrowseRoutes(mux *http.ServeMux, store db.Beginner, pages map[strin
 		query, tag := params.Get("q"), params.Get("tag")
 		deckID, deckOK := optionalUUIDParam(params.Get("deck_id"))
 		before, beforeOK := optionalUUIDParam(params.Get("before"))
-		if !validSearchText(query) || !validSearchText(tag) || !deckOK || !beforeOK {
+		tooLong := utf8.RuneCountInString(query) > maxSearchChars || utf8.RuneCountInString(tag) > maxSearchChars
+		if tooLong || !deckOK || !beforeOK {
 			badRequest(w)
 			return
 		}
@@ -82,9 +83,4 @@ func optionalUUIDParam(s string) (id pgtype.UUID, ok bool) {
 		return pgtype.UUID{}, true
 	}
 	return parseUUIDParam(s)
-}
-
-// validSearchText rejects what Postgres would refuse as text, as well as anything over the limit.
-func validSearchText(s string) bool {
-	return utf8.ValidString(s) && !strings.ContainsRune(s, 0) && utf8.RuneCountInString(s) <= maxSearchChars
 }

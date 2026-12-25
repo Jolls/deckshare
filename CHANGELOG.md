@@ -8,6 +8,21 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.36] - 2026-12-25
+
+### Changed
+- The deck page's notes list, Browse notes, the flags page and the lapse hotspots show a note's text
+  instead of its HTML, or its media filenames when it has no text
+  ([#351](https://github.com/Jolls/deckshare/issues/351)).
+
+### Fixed
+- Two simultaneous `.apkg` imports by one user run one after another instead of one failing with a 500
+  ([#347](https://github.com/Jolls/deckshare/issues/347)).
+- AI import joins the words of a tag with underscores and enforces the tag limits. Migration `00029`
+  rewrites tags already stored with spaces ([#349](https://github.com/Jolls/deckshare/issues/349)).
+- A NUL character or invalid UTF-8 in form text returns 400 instead of a logged 500
+  ([#350](https://github.com/Jolls/deckshare/issues/350)).
+
 ## [0.3.35] - 2026-12-24
 
 ### Added

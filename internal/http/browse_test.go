@@ -203,8 +203,26 @@ func TestBrowse_BadInput(t *testing.T) {
 		{"malformed deck", "deck_id=nope", http.StatusBadRequest},
 		{"malformed cursor", "before=nope", http.StatusBadRequest},
 	} {
-		if w := doRequest(f.handler, "GET", "/notes?"+tc.query, "", f.owner, ""); w.Code != tc.want {
-			t.Errorf("%s: status = %d, want %d", tc.name, w.Code, tc.want)
+		inSavepoint(t, f.tx, func() {
+			if w := doRequest(f.handler, "GET", "/notes?"+tc.query, "", f.owner, ""); w.Code != tc.want {
+				t.Errorf("%s: status = %d, want %d", tc.name, w.Code, tc.want)
+			}
+		})
+	}
+}
+
+// #351: both note lists show a field's text, not its HTML, and still escape what they show.
+func TestNoteLists_PlainText(t *testing.T) {
+	f := newBrowseFixture(t)
+	f.add(f.deckID, "<b>AT&amp;T</b>", "x")
+	f.add(f.deckID, `<img src="map.png">`, "x")
+	f.add(f.deckID, "&lt;script&gt;alert(1)&lt;/script&gt;", "x")
+	for _, path := range []string{"/notes", "/decks/" + f.deckID} {
+		_, body := browse(t, f.handler, f.owner, path)
+		for _, want := range []string{"<td>AT&amp;T</td>", "<td>map.png</td>", "<td>&lt;script&gt;alert(1)&lt;/script&gt;</td>"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("GET %s has no cell %s", path, want)
+			}
 		}
 	}
 }

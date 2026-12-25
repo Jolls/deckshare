@@ -114,3 +114,25 @@ func TestRequestLog_ReportsStatusAndUser(t *testing.T) {
 		})
 	}
 }
+
+// #350: text Postgres refuses to store is the caller's mistake: a 400, and no "server error" in the
+// log. A NUL in a note field is refused under a different code (jsonb) than one in a text column.
+func TestInvalidText_400(t *testing.T) {
+	f := newBrowseFixture(t)
+	buf := captureLogs(t)
+	for _, tc := range []struct{ name, path, body string }{
+		{"NUL in a deck name", "/decks", "name=a%00b"},
+		{"invalid UTF-8 in a deck name", "/decks", "name=a%ffb"},
+		{"NUL in a note field", "/decks/" + f.deckID + "/notes", "note_type_id=" + f.noteTypeID + "&field%5B%5D=a%00b&field%5B%5D=c"},
+	} {
+		inSavepoint(t, f.tx, func() {
+			buf.Reset()
+			if w := doRequest(f.handler, "POST", tc.path, tc.body, f.owner, "http://example.com"); w.Code != http.StatusBadRequest {
+				t.Errorf("%s: status = %d, want 400", tc.name, w.Code)
+			}
+			if strings.Contains(buf.String(), "server error") {
+				t.Errorf("%s: logged as a server error: %s", tc.name, buf.String())
+			}
+		})
+	}
+}

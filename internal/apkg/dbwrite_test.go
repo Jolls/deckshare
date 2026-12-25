@@ -855,3 +855,86 @@ func TestImport_ReimportLeavesHandAddedCardAlone(t *testing.T) {
 		t.Errorf("hand-added card changed across reimport: %+v -> %+v", before, after)
 	}
 }
+
+// #347: a double-clicked Import runs the same import twice at once. The second must wait for the
+// first and reuse its deck and note type, not fail on their unique names. Needs rows that both
+// transactions can see, so it commits them under its own user and deletes them again.
+func TestImport_SimultaneousImportsReuse(t *testing.T) {
+	pool := testPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	var ownerID pgtype.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO users (email, password_hash, display_name)
+		VALUES ('apkg-simultaneous-' || gen_random_uuid() || '@example.com', 'x', 'Test') RETURNING id`).Scan(&ownerID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			`DELETE FROM decks WHERE owner_id = $1`,
+			`DELETE FROM note_types WHERE owner_id = $1`,
+			`DELETE FROM users WHERE id = $1`,
+		} {
+			if _, err := pool.Exec(context.Background(), stmt, ownerID); err != nil {
+				t.Errorf("clean up: %s: %v", stmt, err)
+			}
+		}
+	})
+
+	col := &IrCollection{
+		Decks: []IrDeck{{AnkiID: 1, Name: "Default"}},
+		NoteTypes: []IrNoteType{{
+			AnkiID: 2, Name: "Basic",
+			Fields:    []IrField{{Name: "Front", Font: "Arial", Size: 20}},
+			Templates: []IrTemplate{{Name: "Card 1", Qfmt: "{{Front}}", Afmt: "{{Front}}"}},
+		}},
+	}
+	store := testMediaStore(t)
+
+	first, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin first: %v", err)
+	}
+	defer func() { _ = first.Rollback(context.Background()) }()
+	second, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin second: %v", err)
+	}
+	defer func() { _ = second.Rollback(context.Background()) }()
+
+	if _, err := Import(ctx, first, ownerID, col, time.Now(), store); err != nil {
+		t.Fatalf("first Import: %v", err)
+	}
+
+	type outcome struct {
+		result ImportResult
+		err    error
+	}
+	secondPID := second.Conn().PgConn().PID() // read before the goroutine takes over the connection
+	done := make(chan outcome, 1)
+	go func() {
+		result, err := Import(ctx, second, ownerID, col, time.Now(), store)
+		done <- outcome{result, err}
+	}()
+	for waiting := false; !waiting; {
+		select {
+		case got := <-done:
+			t.Fatalf("the second import finished without waiting for the first: %+v", got)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := pool.QueryRow(ctx, `SELECT cardinality(pg_blocking_pids($1)) > 0`, secondPID).Scan(&waiting); err != nil {
+			t.Fatalf("check whether the second import is waiting: %v", err)
+		}
+	}
+	if err := first.Commit(ctx); err != nil {
+		t.Fatalf("commit first: %v", err)
+	}
+
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("second Import: %v", got.err)
+	}
+	if got.result.DecksReused != 1 || got.result.NoteTypesReused != 1 {
+		t.Errorf("second import reused %d decks and %d note types, want 1 and 1", got.result.DecksReused, got.result.NoteTypesReused)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -155,6 +156,11 @@ func registerAIImportRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 				errs = append(errs, fmt.Sprintf("card %d: %s", i+1, derr))
 				continue
 			}
+			tags := joinTagWords(n.Tags)
+			if terr := validateTags(tags, nil); terr != nil {
+				errs = append(errs, fmt.Sprintf("card %d: %s", i+1, terr))
+				continue
+			}
 			guid, gerr := randomGuid()
 			if gerr != nil {
 				serverError(w, r, gerr)
@@ -164,7 +170,7 @@ func registerAIImportRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 				Params: db.CreateNoteParams{
 					Guid:       guid,
 					Fields:     fieldsJSON,
-					Tags:       dedupeTags(n.Tags),
+					Tags:       tags,
 					Checksum:   checksum,
 					UserID:     user.ID,
 					NoteTypeID: noteTypeID,
@@ -253,21 +259,12 @@ func parseUUIDParam(s string) (pgtype.UUID, bool) {
 	return id, true
 }
 
-// dedupeTags mirrors parseTags' dedup behaviour (notes.go) for an already-split slice --
-// NDJSON's "tags" arrives as a []string, not the raw space-separated form the note-edit form
-// posts.
-func dedupeTags(raw []string) []string {
-	seen := map[string]struct{}{}
-	tags := make([]string, 0, len(raw))
-	for _, t := range raw {
-		if t == "" {
-			continue
-		}
-		if _, ok := seen[t]; ok {
-			continue
-		}
-		seen[t] = struct{}{}
-		tags = append(tags, t)
+// joinTagWords is parseTags (notes.go) for tags that arrive as a list. Tags are space-separated
+// everywhere else, so a tag of several words has them joined with underscores (#349).
+func joinTagWords(raw []string) []string {
+	joined := make([]string, len(raw))
+	for i, t := range raw {
+		joined[i] = strings.Join(strings.Fields(t), "_")
 	}
-	return tags
+	return parseTags(strings.Join(joined, " "))
 }

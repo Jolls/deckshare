@@ -273,7 +273,7 @@ taken they answer `503` with `Retry-After: 30`. Export output is capped at `maxE
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
 | GET | `/import/ai` | session | No `deck_id`/`note_type_id` query params: pick a deck + note type. Both present (and owned): show the generated prompt for that note type |
-| POST | `/import/ai` | session | Parse the pasted NDJSON reply (`internal/textimport.Parse`); on any parse or field-validation error, re-render the prompt step with every line's error and nothing written. Otherwise create all notes + cards in one transaction (`notes.go`'s `validateNoteFields`/`desiredCards`/`randomGuid`/`db.CreateNotesWithCards`, no `internal/apkg` involvement) and redirect to the deck |
+| POST | `/import/ai` | session | Parse the pasted NDJSON reply (`internal/textimport.Parse`); on any parse, field-validation or tag-limit error, re-render the prompt step with every line's error and nothing written. The words of a tag are joined with underscores, since tags are space-separated everywhere else ([#349](https://github.com/Jolls/deckshare/issues/349)). Otherwise create all notes + cards in one transaction (`notes.go`'s `validateNoteFields`/`desiredCards`/`randomGuid`/`db.CreateNotesWithCards`, no `internal/apkg` involvement) and redirect to the deck |
 
 No API key, no model call from DeckShare itself (architecture.md §11) — the user runs the generated
 prompt through whatever AI they already have and pastes the reply back in. All-or-nothing per

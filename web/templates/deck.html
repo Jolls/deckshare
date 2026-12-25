@@ -38,7 +38,7 @@
             {{range .Notes}}
             <tr>
                 {{if $.Deck.CanEditContent}}<td><input type="checkbox" name="note_id" value="{{.ID}}" form="bulk-notes-form" data-select-row></td>{{end}}
-                <td>{{.SortText}}</td>
+                <td>{{listText .SortText}}</td>
                 <td>{{.NoteTypeName}}</td>
                 <td>{{.CardCount}}</td>
                 <td>{{if gt .ReleaseDay 0}}{{.ReleaseDay}}{{else}}&mdash;{{end}}</td>

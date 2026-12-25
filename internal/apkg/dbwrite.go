@@ -55,6 +55,10 @@ func Import(ctx context.Context, tx pgx.Tx, ownerID pgtype.UUID, col *IrCollecti
 	q := db.New(tx)
 	result := ImportResult{Warnings: append([]string(nil), col.Warnings...)}
 
+	if err := q.LockImport(ctx, ownerID); err != nil {
+		return ImportResult{}, fmt.Errorf("apkg: locking imports: %w", err)
+	}
+
 	deckByAnkiID, err := importDecks(ctx, tx, q, ownerID, col.Decks, &result)
 	if err != nil {
 		return ImportResult{}, err

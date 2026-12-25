@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.35] - 2026-12-24
+## [0.3.36] - 2026-12-25
 
 ### New features
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
@@ -59,6 +59,11 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - The Settings page no longer shows a "no value" placeholder for your retention target or version
   after saving.
 - Sort field: Saving a note type no longer changes which field its notes are listed by.
+- Note lists: A deck's notes list, Browse notes, the flags page and the lapse hotspots now show plain
+  text instead of HTML code. A note with only an image or a sound shows the file's name.
+- Importing the same deck twice at once, such as by double-clicking Import, no longer shows an error.
+- Tags from AI import: A tag of several words is now joined with underscores, like heart_failure, so
+  you can search for it and remove it. Tags you already have are fixed too.
 - Note types, tags and deck names now have sensible size limits.
 
 ### Security
