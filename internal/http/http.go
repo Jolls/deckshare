@@ -48,6 +48,7 @@ func NewHandler(pool *pgxpool.Pool, a *auth.Service, blobs *media.Store, trusted
 	registerNoteTypeRoutes(mux, pool, pages)
 	registerNoteRoutes(mux, pool, pages, time.Now)
 	registerNotePreviewRoutes(mux, pool, fragments)
+	registerBrowseRoutes(mux, pool, pages)
 	registerReviewRoutes(mux, pool, pages, fragments, time.Now)
 	registerMediaRoutes(mux, pool, blobs)
 	packageSlots := make(chan struct{}, packageConcurrency)

@@ -22,6 +22,7 @@ var pagePartials = map[string][]string{
 	"access":         {"templates/messages.html", "templates/back_to_deck.html"},
 	"progress":       {"templates/back_to_deck.html"},
 	"stats":          {"templates/back_to_decks.html"},
+	"browse":         {"templates/back_to_decks.html"},
 	"release_notes":  {"templates/back_to_decks.html"},
 	"flags":          {"templates/back_to_deck.html"},
 	"login":          {"templates/messages.html"},
@@ -46,7 +47,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 	pages := map[string]*template.Template{}
 	for _, name := range []string{
 		"login", "signup", "reset_password", "settings",
-		"decks", "deck_new", "deck", "deck_edit", "access", "progress", "stats", "flags",
+		"decks", "deck_new", "deck", "deck_edit", "access", "progress", "stats", "flags", "browse",
 		"notetypes", "notetype_form", "note_form", "release_notes",
 		"review", "study", "import", "import_ai",
 		"not_found",

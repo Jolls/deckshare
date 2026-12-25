@@ -1,0 +1,45 @@
+{{define "content"}}
+<h1>Browse notes</h1>
+
+<form method="get" action="/notes">
+    <label for="q">Search text</label>
+    <input type="search" id="q" name="q" value="{{.Query}}" maxlength="{{.MaxChars}}">
+    <label for="tag">Tag</label>
+    <input type="text" id="tag" name="tag" value="{{.Tag}}" maxlength="{{.MaxChars}}" aria-describedby="tag-help">
+    <small id="tag-help">Also finds tags nested under it: course finds course::unit1.</small>
+    <label for="deck_id">Deck</label>
+    <select id="deck_id" name="deck_id">
+        <option value="">All decks</option>
+        {{range .Decks}}<option value="{{.ID}}"{{if eq .ID $.DeckID}} selected{{end}}>{{.Name}}</option>
+        {{end}}
+    </select>
+    <button type="submit">Search</button>
+</form>
+
+{{if .Notes}}
+<div class="table-scroll">
+<table>
+    <thead>
+        <tr><th>Note</th><th>Deck</th><th>Type</th><th>Tags</th><th></th></tr>
+    </thead>
+    <tbody>
+        {{range .Notes}}
+        <tr>
+            <td>{{.SortText}}</td>
+            <td><a href="/decks/{{.DeckID}}">{{.DeckName}}</a></td>
+            <td>{{.NoteTypeName}}</td>
+            <td>{{range .Tags}}{{.}} {{end}}</td>
+            <td>{{if .CanEditContent}}<a href="/notes/{{.ID}}/edit" target="_blank" rel="noopener">Edit</a>{{end}}</td>
+        </tr>
+        {{end}}
+    </tbody>
+</table>
+</div>
+{{else}}
+<p>No notes found.</p>
+{{end}}
+{{if .NextURL}}<a href="{{.NextURL}}" role="button" class="outline btn-sm">Next</a>{{end}}
+{{if .Filtered}}<p><a href="/notes">Show all notes</a></p>{{end}}
+
+{{template "backToDecks"}}
+{{end}}
