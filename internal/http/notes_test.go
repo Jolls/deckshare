@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1027,7 +1027,7 @@ func TestNoteRoutes_BulkTags_IdempotentPreservesOtherTags(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT tags FROM notes WHERE id = $1`, noteID).Scan(&tags); err != nil {
 			t.Fatalf("read tags: %v", err)
 		}
-		sort.Strings(tags)
+		slices.Sort(tags)
 		return tags
 	}
 	wantEqual := func(got, want []string) {

@@ -3,7 +3,7 @@ package review
 import (
 	"context"
 	"hash/fnv"
-	"sort"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -39,17 +39,12 @@ func lockKeys(userID pgtype.UUID, evs []Event) []int64 {
 // sortedKeys returns the deduped, ascending lock keys for (userID, cardID) across cardIDs -- the
 // one ordering rule both lockKeys and LockCards share.
 func sortedKeys(userID pgtype.UUID, cardIDs []pgtype.UUID) []int64 {
-	seen := make(map[int64]bool, len(cardIDs))
-	keys := make([]int64, 0, len(cardIDs))
-	for _, cardID := range cardIDs {
-		k := lockKey(userID, cardID)
-		if !seen[k] {
-			seen[k] = true
-			keys = append(keys, k)
-		}
+	keys := make([]int64, len(cardIDs))
+	for i, cardID := range cardIDs {
+		keys[i] = lockKey(userID, cardID)
 	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	return keys
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 // acquireLocks takes every lock the batch needs, in ascending key order, before touching any row.

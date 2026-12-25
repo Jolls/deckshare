@@ -48,10 +48,6 @@ JOIN deck_access da ON da.deck_id = cf.deck_id AND da.user_id = sqlc.arg(user_id
 WHERE cf.deck_id = sqlc.arg(deck_id) AND cf.status = sqlc.arg(status)
 ORDER BY cf.created_at ASC;
 
--- Feeds the deck page's nav badge (deck.html), the same idea as CountOtherProgressViewers.
--- name: CountOpenFlagsForDeck :one
-SELECT count(*) FROM card_flags WHERE deck_id = sqlc.arg(deck_id) AND status = 'open';
-
 -- Authorisation embedded in the join, same shape as GrantDeckAccess. deck_id is bound to the
 -- URL's {id} segment (not just derived from the flag), matching how every other URL-scoped
 -- mutate route (e.g. access.go's edit/delete) ties every id in the path together, so a flag

@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -38,6 +40,51 @@ func CreateNoteWithCards(ctx context.Context, tx pgx.Tx, arg CreateNoteParams, d
 		return Note{}, err
 	}
 	return note, nil
+}
+
+// NewNote is one note for CreateNotesWithCards, and the cards it should have.
+type NewNote struct {
+	Params  CreateNoteParams
+	Desired []DesiredCard
+}
+
+// CreateNotesWithCards is CreateNoteWithCards for many notes in two round trips: one batch of
+// notes, then one of their cards (#221). It queues the same generated SQL, so authorisation and
+// queue positions follow the same rules. Must be called inside a transaction it does not own; on
+// any error the caller rolls back, as earlier notes may already be written.
+func CreateNotesWithCards(ctx context.Context, tx pgx.Tx, notes []NewNote) error {
+	// Argument order in both batches is the generated CreateNote/CreateCard's.
+	created := make([]Note, len(notes))
+	var noteBatch pgx.Batch
+	for i, n := range notes {
+		if len(n.Desired) == 0 {
+			return ErrNoCards // nothing is sent yet
+		}
+		p := n.Params
+		noteBatch.Queue(createNote, p.Guid, p.Fields, p.Tags, p.Checksum, p.UserID, p.NoteTypeID, p.DeckID).
+			Query(func(rows pgx.Rows) error {
+				var err error
+				created[i], err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Note])
+				return err
+			})
+	}
+	if err := tx.SendBatch(ctx, &noteBatch).Close(); err != nil {
+		return err
+	}
+
+	// CreateCard hands out queue positions in call order (#240): notes as given, then ordinals. As in
+	// SyncNoteCards, the last template wins an ordinal two of them share.
+	var cardBatch pgx.Batch
+	for i, n := range notes {
+		templateByOrdinal := make(map[int32]pgtype.UUID, len(n.Desired))
+		for _, d := range n.Desired {
+			templateByOrdinal[d.Ordinal] = d.TemplateID
+		}
+		for _, ord := range slices.Sorted(maps.Keys(templateByOrdinal)) {
+			cardBatch.Queue(createCard, created[i].ID, templateByOrdinal[ord], ord, created[i].DeckID)
+		}
+	}
+	return tx.SendBatch(ctx, &cardBatch).Close()
 }
 
 // UpdateNoteWithCards locks the note (authorising the caller), updates its content -- including

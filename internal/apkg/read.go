@@ -3,6 +3,7 @@ package apkg
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
@@ -10,7 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -486,7 +487,7 @@ func readSchema11(dbh *sql.DB) ([]IrNoteType, []IrDeck, error) {
 	}
 	// col.models/col.decks are JSON objects; map iteration order is randomised per-process, so
 	// reading the same bytes twice must not be allowed to reorder the result (TestRead_TwiceIsIdentical).
-	sort.Slice(noteTypes, func(i, j int) bool { return noteTypes[i].AnkiID < noteTypes[j].AnkiID })
+	slices.SortFunc(noteTypes, func(a, b IrNoteType) int { return cmp.Compare(a.AnkiID, b.AnkiID) })
 
 	decks := make([]IrDeck, 0, len(deckMap))
 	for _, d := range deckMap {
@@ -497,7 +498,7 @@ func readSchema11(dbh *sql.DB) ([]IrNoteType, []IrDeck, error) {
 			IsFiltered:  d.Dyn != 0,
 		})
 	}
-	sort.Slice(decks, func(i, j int) bool { return decks[i].AnkiID < decks[j].AnkiID })
+	slices.SortFunc(decks, func(a, b IrDeck) int { return cmp.Compare(a.AnkiID, b.AnkiID) })
 
 	return noteTypes, decks, nil
 }

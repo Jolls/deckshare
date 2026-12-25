@@ -1,12 +1,13 @@
 package http
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -443,7 +444,7 @@ func parseFieldEdits(w http.ResponseWriter, r *http.Request) ([]db.FieldEdit, bo
 		}
 		entries = append(entries, entry{edit: db.FieldEdit{ID: fieldID, Name: name}, position: pos})
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].position < entries[j].position })
+	slices.SortStableFunc(entries, func(a, b entry) int { return cmp.Compare(a.position, b.position) })
 
 	out := make([]db.FieldEdit, len(entries))
 	for i, e := range entries {
@@ -492,7 +493,7 @@ func parseTemplateEdits(w http.ResponseWriter, r *http.Request) ([]db.TemplateEd
 			position: pos,
 		})
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].position < entries[j].position })
+	slices.SortStableFunc(entries, func(a, b entry) int { return cmp.Compare(a.position, b.position) })
 
 	out := make([]db.TemplateEdit, len(entries))
 	for i, e := range entries {

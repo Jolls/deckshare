@@ -1,8 +1,9 @@
 package apkg
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -249,10 +250,10 @@ func guidOrAnki(n IrNote) string {
 
 // sortFieldsByOrdinal sorts in place by Ordinal -- ord is authoritative, array order is not.
 func sortFieldsByOrdinal(fields []IrField) {
-	sort.Slice(fields, func(i, j int) bool { return fields[i].Ordinal < fields[j].Ordinal })
+	slices.SortFunc(fields, func(a, b IrField) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
 }
 
 // sortTemplatesByOrdinal sorts in place by Ordinal -- ord is authoritative, array order is not.
 func sortTemplatesByOrdinal(templates []IrTemplate) {
-	sort.Slice(templates, func(i, j int) bool { return templates[i].Ordinal < templates[j].Ordinal })
+	slices.SortFunc(templates, func(a, b IrTemplate) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
 }

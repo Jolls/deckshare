@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -98,4 +99,38 @@ func insertReviewLogFixtureRow(t *testing.T, tx pgx.Tx, userID, cardID pgtype.UU
 		t.Fatalf("insert review_log fixture row: %v", err)
 	}
 	return id
+}
+
+// insertSorted places a review by time, then by id bytes, matching ListReviewLogForCard's order.
+func TestInsertSorted_Position(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	idLow := testUUID(t, "00000000-0000-7000-8000-000000000001")
+	idMid := testUUID(t, "00000000-0000-7000-8000-000000000005")
+	idHigh := testUUID(t, "00000000-0000-7000-8000-000000000009")
+	rows := []LoggedReview{
+		{ID: idMid, ReviewedAt: base},
+		{ID: idMid, ReviewedAt: base.Add(time.Hour)},
+		{ID: idMid, ReviewedAt: base.Add(2 * time.Hour)},
+	}
+	for _, tc := range []struct {
+		name string
+		ev   LoggedReview
+		want int
+	}{
+		{"earliest", LoggedReview{ID: idHigh, ReviewedAt: base.Add(-time.Hour)}, 0},
+		{"between", LoggedReview{ID: idLow, ReviewedAt: base.Add(30 * time.Minute)}, 1},
+		{"latest", LoggedReview{ID: idLow, ReviewedAt: base.Add(3 * time.Hour)}, 3},
+		{"same time, lower id", LoggedReview{ID: idLow, ReviewedAt: base.Add(time.Hour)}, 1},
+		{"same time, higher id", LoggedReview{ID: idHigh, ReviewedAt: base.Add(time.Hour)}, 2},
+	} {
+		merged, idx := insertSorted(rows, tc.ev)
+		if idx != tc.want {
+			t.Errorf("%s: index = %d, want %d", tc.name, idx, tc.want)
+			continue
+		}
+		want := slices.Insert(slices.Clone(rows), tc.want, tc.ev)
+		if !slices.Equal(merged, want) {
+			t.Errorf("%s: merged = %v, want %v", tc.name, merged, want)
+		}
+	}
 }
