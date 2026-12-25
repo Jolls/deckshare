@@ -120,6 +120,7 @@ func newTestHandlerWithSlots(t *testing.T, tx pgx.Tx, cfg auth.Config, slots cha
 	registerNoteTypeRoutes(mux, tx, pages)
 	registerNoteRoutes(mux, tx, pages, clock)
 	registerNotePreviewRoutes(mux, tx, fragments)
+	registerBrowseRoutes(mux, tx, pages)
 	registerReviewRoutes(mux, tx, pages, fragments, clock)
 	registerMediaRoutes(mux, tx, blobs)
 	registerImportRoutes(mux, tx, pages, blobs, clock, slots)
@@ -173,6 +174,7 @@ func TestRoutes_NoSession(t *testing.T) {
 		{"GET", "/reset-password", 200, ""},
 		{"GET", "/media/" + testSHA, 303, "/login"},
 		{"GET", "/import", 303, "/login"},
+		{"GET", "/notes", 303, "/login"},
 		{"GET", "/decks/00000000-0000-0000-0000-000000000000/export", 303, "/login"},
 	}
 	for _, tt := range tests {

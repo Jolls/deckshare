@@ -648,6 +648,90 @@ func (q *Queries) RemapNoteFields(ctx context.Context, arg RemapNoteFieldsParams
 	return result.RowsAffected(), nil
 }
 
+const searchNotes = `-- name: SearchNotes :many
+SELECT n.id, COALESCE(n.fields ->> nt.sort_field_idx, '')::text AS sort_text, n.tags,
+       nt.name AS note_type_name, d.id AS deck_id, d.name AS deck_name, da.can_edit_content
+FROM notes n
+JOIN note_types nt  ON nt.id = n.note_type_id
+JOIN decks d        ON d.id = n.deck_id
+JOIN deck_access da ON da.deck_id = d.id AND da.user_id = $1 AND da.can_view
+WHERE ($2::uuid IS NULL OR n.deck_id = $2::uuid)
+  AND ($3::uuid IS NULL OR n.id < $3::uuid)
+  AND NOT EXISTS (
+      SELECT 1 FROM unnest($4::text[]) AS want
+      WHERE NOT EXISTS (SELECT 1 FROM unnest(n.tags) AS t
+                        WHERE lower(t) = lower(want) OR starts_with(lower(t), lower(want) || '::')))
+  AND (cardinality($5::text[]) = 0 OR (
+      SELECT lower(string_agg(replace(replace(replace(replace(replace(replace(regexp_replace(
+                 f, '<[^>]*>', '', 'g'), '&nbsp;', ' '), '&lt;', '<'), '&gt;', '>'),
+                 '&quot;', '"'), '&#39;', ''''), '&amp;', '&'), E'\n'))
+      FROM jsonb_array_elements_text(n.fields) AS f)
+      LIKE ALL (ARRAY(SELECT lower(p) FROM unnest($5::text[]) AS p)))
+ORDER BY n.id DESC
+LIMIT $6
+`
+
+type SearchNotesParams struct {
+	UserID     pgtype.UUID
+	DeckID     pgtype.UUID
+	BeforeID   pgtype.UUID
+	Tags       []string
+	Patterns   []string
+	LimitCount int32
+}
+
+type SearchNotesRow struct {
+	ID             pgtype.UUID
+	SortText       string
+	Tags           []string
+	NoteTypeName   string
+	DeckID         pgtype.UUID
+	DeckName       string
+	CanEditContent bool
+}
+
+// Browse (#227): notes in every deck the caller can view, newest first (id is uuidv7). A plain scan
+// with no text or tag index, on purpose -- docs/schema.md has the timings. Each of patterns must
+// match some field's plain text, ignoring case: fields hold HTML, so tags are stripped and the common
+// entities decoded (&amp; last, so that &amp;lt; reads as &lt;), approximating render's textFilter.
+// lower() + LIKE rather than ILIKE, which would lowercase the note again for every pattern. Each of
+// tags must be one of the note's tags or the parent of one. NULL deck_id means every deck, and NULL
+// before_id the first page.
+func (q *Queries) SearchNotes(ctx context.Context, arg SearchNotesParams) ([]SearchNotesRow, error) {
+	rows, err := q.db.Query(ctx, searchNotes,
+		arg.UserID,
+		arg.DeckID,
+		arg.BeforeID,
+		arg.Tags,
+		arg.Patterns,
+		arg.LimitCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchNotesRow
+	for rows.Next() {
+		var i SearchNotesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SortText,
+			&i.Tags,
+			&i.NoteTypeName,
+			&i.DeckID,
+			&i.DeckName,
+			&i.CanEditContent,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const toggleSuspendCardsForNote = `-- name: ToggleSuspendCardsForNote :execrows
 WITH target_cards AS (
     SELECT c.id AS card_id

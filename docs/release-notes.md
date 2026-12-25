@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.34] - 2026-12-24
+## [0.3.35] - 2026-12-24
 
 ### New features
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
@@ -31,6 +31,8 @@ continue on indented lines). The section's version must also appear in `CHANGELO
   tab, and your study session stays where it was.
 - Keyboard shortcuts: The study page now lists them under the card.
 - Nested decks: Decks with names like Spanish::Verbs now appear indented under their parent deck.
+- Browse notes: Search the notes in all your decks by text, tag or deck, from Browse notes on the decks
+  page or Search notes on a deck.
 - Note preview: Editing a note now shows its preview, images included, as soon as the page opens.
 - Release notes: This page, and a bar that appears after an update.
 - Password reset links: An admin can generate a one-time link if you forget your password.

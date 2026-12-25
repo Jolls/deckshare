@@ -101,6 +101,7 @@ as a side effect of note writes.
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
+| GET | `/notes` | `can_view` per deck | Browse and search notes across decks ([#227](https://github.com/Jolls/deckshare/issues/227)), `browse.go`. Optional `q` (every word must be in some field's plain text), `tag` (a tag or its parent; every one must match; at most ten of each), `deck_id`, and `before` (paging: the last note id shown). A deck the user can't view gives the same empty result as one that doesn't exist |
 | GET | `/decks/{deckId}/notes/new` | `can_edit_content` | New-note form (choose note type, fill fields) |
 | POST | `/decks/{deckId}/notes` | `can_edit_content` | Create note; generates its cards |
 | GET | `/notes/{id}/edit` | `can_edit_content` | Edit form |

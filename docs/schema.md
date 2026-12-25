@@ -225,9 +225,13 @@ make the *next*, unrelated note edit's `SyncNoteCards` see a stale ordinal as "n
 silently delete-then-recreate the card. A removed template's cards are hard-deleted the same way
 an #138 note-type change already deletes a dropped-ordinal's card.
 
-**Deferred:** full-text search over notes. The intended shape is a generated `tsvector`
-column over the concatenated fields, but nothing queries it yet and it is not implemented.
-Add it with the search feature, not before.
+**Note search has no index**, on purpose ([#227](https://github.com/Jolls/deckshare/issues/227)).
+`SearchNotes` reduces each note's HTML fields to plain text and matches that with `LIKE`; tags go
+through `unnest`. On 50,000 synthetic notes a text search took about 0.4 s, or 0.04 s within one
+5,000-note deck. A `tsvector` column was faster but finds whole words only, so it misses partial
+words and Japanese text. If a real collection makes the scan too slow, a `pg_trgm` index can speed
+up the same matching. It was about twice the size of the table, and it needs the plain-text
+expression moved into an `IMMUTABLE` function first.
 
 `notes.guid` is Anki's stable per-note identifier and, paired with `owner_id`, the
 idempotency key for import. It must be present on every note from day one — retrofitting it

@@ -39,6 +39,35 @@ WHERE sqlc.arg(at_start)::boolean
 ORDER BY sort_key ASC, id ASC
 LIMIT sqlc.arg(limit_count);
 
+-- Browse (#227): notes in every deck the caller can view, newest first (id is uuidv7). A plain scan
+-- with no text or tag index, on purpose -- docs/schema.md has the timings. Each of patterns must
+-- match some field's plain text, ignoring case: fields hold HTML, so tags are stripped and the common
+-- entities decoded (&amp; last, so that &amp;lt; reads as &lt;), approximating render's textFilter.
+-- lower() + LIKE rather than ILIKE, which would lowercase the note again for every pattern. Each of
+-- tags must be one of the note's tags or the parent of one. NULL deck_id means every deck, and NULL
+-- before_id the first page.
+-- name: SearchNotes :many
+SELECT n.id, COALESCE(n.fields ->> nt.sort_field_idx, '')::text AS sort_text, n.tags,
+       nt.name AS note_type_name, d.id AS deck_id, d.name AS deck_name, da.can_edit_content
+FROM notes n
+JOIN note_types nt  ON nt.id = n.note_type_id
+JOIN decks d        ON d.id = n.deck_id
+JOIN deck_access da ON da.deck_id = d.id AND da.user_id = sqlc.arg(user_id) AND da.can_view
+WHERE (sqlc.narg(deck_id)::uuid IS NULL OR n.deck_id = sqlc.narg(deck_id)::uuid)
+  AND (sqlc.narg(before_id)::uuid IS NULL OR n.id < sqlc.narg(before_id)::uuid)
+  AND NOT EXISTS (
+      SELECT 1 FROM unnest(sqlc.arg(tags)::text[]) AS want
+      WHERE NOT EXISTS (SELECT 1 FROM unnest(n.tags) AS t
+                        WHERE lower(t) = lower(want) OR starts_with(lower(t), lower(want) || '::')))
+  AND (cardinality(sqlc.arg(patterns)::text[]) = 0 OR (
+      SELECT lower(string_agg(replace(replace(replace(replace(replace(replace(regexp_replace(
+                 f, '<[^>]*>', '', 'g'), '&nbsp;', ' '), '&lt;', '<'), '&gt;', '>'),
+                 '&quot;', '"'), '&#39;', ''''), '&amp;', '&'), E'\n'))
+      FROM jsonb_array_elements_text(n.fields) AS f)
+      LIKE ALL (ARRAY(SELECT lower(p) FROM unnest(sqlc.arg(patterns)::text[]) AS p)))
+ORDER BY n.id DESC
+LIMIT sqlc.arg(limit_count);
+
 -- Owner_id comes from the DECK, not the caller: notes.owner_id is denormalised from
 -- decks.owner_id and, as of migration 00015, a composite FK rejects any other value.
 -- The note type only needs to be READABLE (docs/plans/192-note-type-authority.md), not owned:
