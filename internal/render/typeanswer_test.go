@@ -80,3 +80,18 @@ func TestTypeAnswerGo_DoesNotImportSanitiser(t *testing.T) {
 		}
 	}
 }
+
+func TestTypeAnswerInput_ModifierAttributes(t *testing.T) {
+	for _, tt := range []struct{ ignoreCase, ignoreAccents bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		out := string(TypeAnswerInput(Rendered{
+			HTML: template.HTML("PLACEHOLDER"),
+			Type: &TypeAnswer{Placeholder: "PLACEHOLDER", IgnoreCase: tt.ignoreCase, IgnoreAccents: tt.ignoreAccents},
+		}))
+		if got := strings.Contains(out, " data-ignore-case"); got != tt.ignoreCase {
+			t.Errorf("%+v: data-ignore-case present = %v: %q", tt, got, out)
+		}
+		if got := strings.Contains(out, " data-ignore-accents"); got != tt.ignoreAccents {
+			t.Errorf("%+v: data-ignore-accents present = %v: %q", tt, got, out)
+		}
+	}
+}

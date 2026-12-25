@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.32] - 2026-12-24
+## [0.3.34] - 2026-12-24
 
 ### New features
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
@@ -22,6 +22,11 @@ continue on indented lines). The section's version must also appear in `CHANGELO
   and how many of your cards are new, being learned, in review or suspended.
 - Typed answers: Cards that ask you to type the answer now show which characters you got right, wrong
   or missed. Press Enter to check your answer.
+- More typed answers: Cards can now ignore capital letters or accents in what you type, or ask for the
+  hidden words of a cloze card.
+- Right-to-left fields: Mark a note type's field as right-to-left, and its text box runs that way when
+  you write notes.
+- Sort field: Choose which field a note type's notes are listed by.
 - Edit while studying: If you can edit a deck, Edit note (or the E key) opens the card's note in a new
   tab, and your study session stays where it was.
 - Keyboard shortcuts: The study page now lists them under the card.
@@ -51,6 +56,7 @@ continue on indented lines). The section's version must also appear in `CHANGELO
   an odd rating into an "Again".
 - The Settings page no longer shows a "no value" placeholder for your retention target or version
   after saving.
+- Sort field: Saving a note type no longer changes which field its notes are listed by.
 - Note types, tags and deck names now have sensible size limits.
 
 ### Security

@@ -19,7 +19,7 @@ var ErrClozeNoteTypeSingleTemplate = errors.New("db: a cloze note type must have
 
 // ErrFieldNotFound and ErrTemplateNotFound are returned when an edit submission's field_id[]/
 // template_id[] does not name an existing field/template of this note type (forged, stale, or
-// copied from a different note type). UpdateFieldNameAndOrdinal/UpdateTemplateContentAndOrdinal
+// copied from a different note type). UpdateField/UpdateTemplateContentAndOrdinal
 // scope their WHERE clause to note_type_id, so a mismatched id matches zero rows and must not be
 // silently treated as success.
 var ErrFieldNotFound = errors.New("db: field id does not belong to this note type")
@@ -28,8 +28,9 @@ var ErrTemplateNotFound = errors.New("db: template id does not belong to this no
 // FieldEdit is one field row in a note-type edit submission. ID.Valid == true renames/repositions
 // an existing field; ID.Valid == false creates a new one at the submitted position.
 type FieldEdit struct {
-	ID   pgtype.UUID
-	Name string
+	ID    pgtype.UUID
+	Name  string
+	IsRTL bool
 }
 
 // TemplateEdit is one template row in a note-type edit submission, same ID convention as
@@ -62,6 +63,7 @@ func CreateNoteTypeWithFieldsAndTemplates(ctx context.Context, tx pgx.Tx, ownerI
 			NoteTypeID: nt.ID,
 			Ordinal:    int32(i),
 			Name:       fieldName,
+			IsRtl:      false,
 		}); err != nil {
 			return NoteType{}, err
 		}
@@ -303,8 +305,8 @@ func applyFieldPlan(ctx context.Context, q *Queries, noteTypeID pgtype.UUID, fie
 	}
 	for i, f := range fields {
 		if plan.keptOldOrdinal[i] >= 0 {
-			n, err := q.UpdateFieldNameAndOrdinal(ctx, UpdateFieldNameAndOrdinalParams{
-				Name: f.Name, Ordinal: int32(i), ID: f.ID, NoteTypeID: noteTypeID,
+			n, err := q.UpdateField(ctx, UpdateFieldParams{
+				Name: f.Name, Ordinal: int32(i), IsRtl: f.IsRTL, ID: f.ID, NoteTypeID: noteTypeID,
 			})
 			if err != nil {
 				return err
@@ -314,7 +316,7 @@ func applyFieldPlan(ctx context.Context, q *Queries, noteTypeID pgtype.UUID, fie
 			}
 			continue
 		}
-		if _, err := q.CreateField(ctx, CreateFieldParams{NoteTypeID: noteTypeID, Ordinal: int32(i), Name: f.Name}); err != nil {
+		if _, err := q.CreateField(ctx, CreateFieldParams{NoteTypeID: noteTypeID, Ordinal: int32(i), Name: f.Name, IsRtl: f.IsRTL}); err != nil {
 			return err
 		}
 	}

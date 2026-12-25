@@ -36,9 +36,11 @@ type Template struct {
 // sanitisable card content (architecture.md §8). Whoever renders the widget escapes Expected
 // itself. Placeholder appears verbatim exactly once in the matching Rendered.HTML.
 type TypeAnswer struct {
-	Field       string
-	Expected    string
-	Placeholder string
+	Field         string
+	Expected      string
+	Placeholder   string
+	IgnoreCase    bool // {{type:ci:Field}}
+	IgnoreAccents bool // {{type:nc:Field}}
 }
 
 // Rendered is one side of one card: sanitised static HTML, plus -- separately -- the answer

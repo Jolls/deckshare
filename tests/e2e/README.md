@@ -11,9 +11,21 @@ calls, real cookies. See CLAUDE.md §10 priority 6 and issue #100.
 3. `npx playwright test`
 4. When done: `go run ./scripts/run-app stop`
 
-Each spec signs up its own throwaway user rather than touching the shared seeded
-`test@test.com` account (CLAUDE.md §16 — DB-backed tests stay scoped to their own rows and
-tolerate a populated database).
+To test a server somewhere else (e.g. one built from a worktree), set `E2E_BASE_URL`; the default
+is `http://localhost:3000`. The server's `ORIGIN` must match it.
+
+## Accounts and the sign-up limit
+
+`accounts.setup.ts` runs first and signs up two throwaway accounts, an owner and a learner, saving
+each session and email under `.auth/` (gitignored). Specs load a saved session rather than signing
+up or logging in. The shared seeded `test@test.com` account is never touched (CLAUDE.md §16 --
+DB-backed tests stay scoped to their own rows and tolerate a populated database), and because specs
+share the two accounts, each one names its own decks uniquely.
+
+Sign-ups are limited to 5 per IP per hour (`internal/auth/auth.go`). A run uses 3: the two above
+and one for the Study All test, which needs an account with only its own decks. That leaves 2 for
+CI's retries. The count is held in the server's memory, so restart the server if repeated local
+runs use it up.
 
 Not auto-started via Playwright's `webServer` option: `run-app start` also owns
 Postgres and the app image build, which is more than Playwright's process-per-run model fits, and

@@ -40,7 +40,7 @@
     <input type="hidden" name="note_type_id" value="{{.NoteType.ID}}">
     {{range .Fields}}
     <label>{{.Name}}</label>
-    <textarea name="field[]"></textarea>
+    <textarea name="field[]"{{if .IsRtl}} dir="rtl"{{end}}></textarea>
     <button type="button" class="cloze-btn">Add cloze deletion</button>
     {{end}}
     <label for="tags">Tags</label>
@@ -56,7 +56,7 @@
     {{$values := .FieldValues}}
     {{range $i, $f := .Fields}}
     <label>{{$f.Name}}</label>
-    <textarea name="field[]">{{index $values $i}}</textarea>
+    <textarea name="field[]"{{if $f.IsRtl}} dir="rtl"{{end}}>{{index $values $i}}</textarea>
     <button type="button" class="cloze-btn">Add cloze deletion</button>
     {{end}}
     <label for="tags">Tags</label>
