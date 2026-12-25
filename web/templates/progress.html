@@ -48,7 +48,7 @@
         <tbody>
             {{range .Hotspots}}
             <tr>
-                <td>{{if $.Deck.CanEditContent}}<a href="/notes/{{.NoteID}}/edit">{{.Label}}</a>{{else}}{{.Label}}{{end}}</td>
+                <td>{{if $.Deck.CanEditContent}}<a href="/notes/{{.NoteID}}/edit">{{listText .Label}}</a>{{else}}{{listText .Label}}{{end}}</td>
                 <td>{{.Students}}</td>
                 <td>{{.Reviews}}</td>
                 <td>{{.AgainRateDisplay}}</td>

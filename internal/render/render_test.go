@@ -553,3 +553,24 @@ func TestTypeFilter_ClozeWithNothingHidden(t *testing.T) {
 		})
 	}
 }
+
+func TestListText(t *testing.T) {
+	for _, tc := range []struct{ name, value, want string }{
+		{"formatting and entities", "<b>AT&amp;T</b>&nbsp;history", "AT&T history"},
+		{"an escaped entity decodes once", "&amp;lt;", "&lt;"},
+		{"one line", "<div>one</div><div>two<br>three</div>\nfour", "one two three four"},
+		{"media beside text is left out", `Hund [sound:hund.mp3]<img src="hund.png">`, "Hund"},
+		{"image only", `<div><img class="x" src="map france.png"></div>`, "map france.png"},
+		{"unquoted filename", `<img src=map.png><img src=b.png class=x>`, "map.png b.png"},
+		{"percent-encoded filename", `<img src="map%20france.png">`, "map france.png"},
+		{"apostrophe in a filename", `<img src="it's.jpg">`, "it's.jpg"},
+		{"sound only", "[sound:hund.mp3]", "hund.mp3"},
+		{"several files", `<img src="a.png"><img src='b.png'>[sound:c.mp3]`, "a.png b.png c.mp3"},
+		{"cloze marker kept", "The {{c1::<i>cat</i>}} sat", "The {{c1::cat}} sat"},
+		{"nothing at all", "<br>", ""},
+	} {
+		if got := ListText(tc.value); got != tc.want {
+			t.Errorf("%s: ListText(%q) = %q, want %q", tc.name, tc.value, got, tc.want)
+		}
+	}
+}

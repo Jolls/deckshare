@@ -27,6 +27,14 @@ func IsRestrictViolation(err error, constraint string) bool {
 	return isPgErrOnConstraint(err, "23001", constraint) || isPgErrOnConstraint(err, "23503", constraint)
 }
 
+// IsInvalidText reports whether err is Postgres refusing text it can't store: 22021
+// (character_not_in_repertoire), invalid UTF-8 or a NUL in a text value, or 22P05
+// (untranslatable_character), a NUL in jsonb such as notes.fields.
+func IsInvalidText(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "22021" || pgErr.Code == "22P05")
+}
+
 // isPgErrOnConstraint reports whether err carries a *pgconn.PgError with the given SQLSTATE code,
 // raised by the named constraint.
 func isPgErrOnConstraint(err error, code, constraint string) bool {

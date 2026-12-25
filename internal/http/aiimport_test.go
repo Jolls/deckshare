@@ -2,6 +2,8 @@ package http
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -236,5 +238,54 @@ func TestAIImportRoutes_CardPositions(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("positions = %q, want %q", got, want)
+	}
+}
+
+// #349: tags are space-separated everywhere else, so a tag of several words is stored joined, and the
+// note form's limits apply (validateTags).
+func TestAIImportRoutes_Tags(t *testing.T) {
+	f := newBrowseFixture(t)
+	many := make([]string, maxTagsPerNote+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("t%d", i)
+	}
+
+	for _, tc := range []struct {
+		name string
+		tags []string
+		want []string // nil: the paste is refused
+	}{
+		{"words joined, blanks and repeats dropped", []string{"heart failure", " heart \t failure ", " ", "x", "x"}, []string{"heart_failure", "x"}},
+		{"most tags", many[:maxTagsPerNote], many[:maxTagsPerNote]},
+		{"too many tags", many, nil},
+		{"tag too long once joined", []string{strings.Repeat("a", 50) + " " + strings.Repeat("b", 50)}, nil},
+	} {
+		reply, err := json.Marshal(map[string][]string{"fields": {tc.name, "A"}, "tags": tc.tags})
+		if err != nil {
+			t.Fatalf("marshal reply: %v", err)
+		}
+		body := url.Values{"deck_id": {f.deckID}, "note_type_id": {f.noteTypeID}, "text": {string(reply)}}
+		w := doRequest(f.handler, "POST", "/import/ai", body.Encode(), f.owner, "http://example.com")
+
+		if tc.want == nil {
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "card 1: ") {
+				t.Errorf("%s: status = %d, want 400 naming card 1", tc.name, w.Code)
+			}
+			if n := countRows(t, f.tx, `SELECT count(*) FROM notes WHERE deck_id = $1 AND fields ->> 0 = $2`, f.deckID, tc.name); n != 0 {
+				t.Errorf("%s: %d notes created, want none", tc.name, n)
+			}
+			continue
+		}
+		if w.Code != http.StatusSeeOther {
+			t.Errorf("%s: status = %d, want 303: %s", tc.name, w.Code, w.Body.String())
+			continue
+		}
+		var got []string
+		if err := f.tx.QueryRow(f.ctx, `SELECT tags FROM notes WHERE deck_id = $1 AND fields ->> 0 = $2`, f.deckID, tc.name).Scan(&got); err != nil {
+			t.Fatalf("%s: read tags: %v", tc.name, err)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: tags = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

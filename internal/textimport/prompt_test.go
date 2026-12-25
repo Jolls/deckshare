@@ -90,3 +90,11 @@ func TestBuildPrompt_SentenceDepthKeepsSurroundingContext(t *testing.T) {
 		t.Errorf("sentence-depth prompt should explain why an isolated sentence-only card fails, got: %s", got)
 	}
 }
+
+// #349: tags are separated by spaces everywhere else, so the prompt asks for tags without any.
+func TestBuildPrompt_TagsWithoutSpaces(t *testing.T) {
+	got := BuildPrompt(PromptOptions{NoteTypeName: "Basic", FieldNames: []string{"Front", "Back"}})
+	if !strings.Contains(got, "tag can't contain spaces") || !strings.Contains(got, "heart_failure") {
+		t.Errorf("prompt should ask for tags without spaces, got: %s", got)
+	}
+}

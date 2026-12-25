@@ -62,6 +62,19 @@ func beginTx(t *testing.T) pgx.Tx {
 	return tx
 }
 
+// inSavepoint runs f and undoes it. A statement Postgres refuses would otherwise abort the
+// transaction the whole test runs in.
+func inSavepoint(t *testing.T, tx pgx.Tx, f func()) {
+	t.Helper()
+	if _, err := tx.Exec(context.Background(), `SAVEPOINT in_savepoint`); err != nil {
+		t.Fatalf("savepoint: %v", err)
+	}
+	f()
+	if _, err := tx.Exec(context.Background(), `ROLLBACK TO SAVEPOINT in_savepoint`); err != nil {
+		t.Fatalf("roll back to savepoint: %v", err)
+	}
+}
+
 func testEmail() string {
 	return fmt.Sprintf("test-%d@example.com", nextSeq())
 }

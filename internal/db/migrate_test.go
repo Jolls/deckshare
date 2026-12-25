@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -68,6 +69,28 @@ func embeddedMigrationNames(t *testing.T) []string {
 		t.Fatal("no embedded migrations")
 	}
 	return names
+}
+
+// migrateToBefore applies the embedded migrations that come before the one named prefix*, so a test
+// can seed the rows that migration has to fix.
+func migrateToBefore(t *testing.T, pool *pgxpool.Pool, prefix string) {
+	t.Helper()
+	names := embeddedMigrationNames(t)
+	idx := slices.IndexFunc(names, func(n string) bool { return strings.HasPrefix(n, prefix) })
+	if idx < 0 {
+		t.Fatalf("no %s* migration embedded", prefix)
+	}
+	before := fstest.MapFS{}
+	for _, name := range names[:idx] {
+		b, err := fs.ReadFile(deckshare.Migrations(), name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		before[name] = &fstest.MapFile{Data: b}
+	}
+	if _, err := Migrate(context.Background(), pool, before); err != nil {
+		t.Fatalf("Migrate up to just before %s*: %v", prefix, err)
+	}
 }
 
 func scalar[T any](t *testing.T, pool *pgxpool.Pool, query string, args ...any) T {
@@ -200,23 +223,7 @@ func TestMigrate_FailsFastOnBadSQL(t *testing.T) {
 func TestMigrate_00027BackfillsNullPositionsPerDeck(t *testing.T) {
 	pool := migrationPool(t)
 	ctx := context.Background()
-	names := embeddedMigrationNames(t)
-	idx := slices.IndexFunc(names, func(n string) bool { return strings.HasPrefix(n, "00027_") })
-	if idx < 0 {
-		t.Fatal("no 00027_* migration embedded")
-	}
-
-	before := fstest.MapFS{}
-	for _, name := range names[:idx] {
-		b, err := fs.ReadFile(deckshare.Migrations(), name)
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		before[name] = &fstest.MapFile{Data: b}
-	}
-	if _, err := Migrate(ctx, pool, before); err != nil {
-		t.Fatalf("Migrate up to just before 00027: %v", err)
-	}
+	migrateToBefore(t, pool, "00027_")
 
 	seed, err := pool.Begin(ctx)
 	if err != nil {
@@ -260,6 +267,61 @@ func TestMigrate_00027BackfillsNullPositionsPerDeck(t *testing.T) {
 			if !got.Valid || got.Int32 != tc.want[i] {
 				t.Errorf("%s: card %d import_due_position = %+v, want %d", tc.name, i, got, tc.want[i])
 			}
+		}
+	}
+}
+
+// #349: migration 00029 rewrites tags holding spaces the way AI import now stores them, and leaves
+// every other note alone.
+func TestMigrate_00029JoinsSpacedTags(t *testing.T) {
+	pool := migrationPool(t)
+	ctx := context.Background()
+	migrateToBefore(t, pool, "00029_")
+
+	var everySpace string
+	for r := range rune(0x10000) {
+		if unicode.IsSpace(r) {
+			everySpace += "a" + string(r)
+		}
+	}
+	everySpace += "a"
+
+	cases := []struct {
+		name       string
+		tags, want []string
+		note       pgtype.UUID
+	}{
+		{name: "words joined", tags: []string{"x", "heart failure"}, want: []string{"x", "heart_failure"}},
+		{name: "runs of whitespace, trimmed", tags: []string{" a \t\n b "}, want: []string{"a_b"}},
+		{name: "every space strings.Fields splits on", tags: []string{everySpace}, want: []string{strings.Join(strings.Fields(everySpace), "_")}},
+		{name: "repeat after joining keeps the first place", tags: []string{"b c", "a", "b_c"}, want: []string{"b_c", "a"}},
+		{name: "only blanks", tags: []string{" ", ""}, want: []string{}},
+		{name: "underscores kept", tags: []string{"_a b_"}, want: []string{"_a_b_"}},
+		{name: "nothing to fix", tags: []string{"b", "a", "b"}, want: []string{"b", "a", "b"}},
+		{name: "no tags", tags: []string{}, want: []string{}},
+	}
+	seed, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin seed tx: %v", err)
+	}
+	user := mustUser(t, seed)
+	noteType, deck := mustNoteType(t, seed, user), mustDeck(t, seed, user)
+	for i := range cases {
+		cases[i].note = mustNote(t, seed, user, noteType, deck)
+		if _, err := seed.Exec(ctx, `UPDATE notes SET tags = $2 WHERE id = $1`, cases[i].note, cases[i].tags); err != nil {
+			t.Fatalf("%s: seed tags: %v", cases[i].name, err)
+		}
+	}
+	if err := seed.Commit(ctx); err != nil {
+		t.Fatalf("commit seed: %v", err)
+	}
+
+	if _, err := Migrate(ctx, pool, deckshare.Migrations()); err != nil {
+		t.Fatalf("Migrate (00029 onward): %v", err)
+	}
+	for _, tc := range cases {
+		if got := scalar[[]string](t, pool, `SELECT tags FROM notes WHERE id = $1`, tc.note); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: tags = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

@@ -1,6 +1,12 @@
 -- Import (#58). Every statement here is called only from internal/apkg/dbwrite.go, inside the
 -- one transaction an import runs in.
 
+-- Makes one user's imports run one after another (#347): each looks decks and note types up by name
+-- before creating them, so two at once would both try to create the same ones. Held to commit or
+-- rollback. The two-integer form is a separate key space from LockCardForGrade's bigint keys.
+-- name: LockImport :exec
+SELECT pg_advisory_xact_lock(1, hashtext(sqlc.arg(owner_id)::uuid::text));
+
 -- name: GetDeckByOwnerAndName :one
 SELECT * FROM decks WHERE owner_id = sqlc.arg(owner_id) AND name = sqlc.arg(name);
 

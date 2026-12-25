@@ -25,7 +25,7 @@
     <tbody>
         {{range .Notes}}
         <tr>
-            <td>{{.SortText}}</td>
+            <td>{{listText .SortText}}</td>
             <td><a href="/decks/{{.DeckID}}">{{.DeckName}}</a></td>
             <td>{{.NoteTypeName}}</td>
             <td>{{range .Tags}}{{.}} {{end}}</td>

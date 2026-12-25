@@ -436,7 +436,7 @@ func (q *Queries) ListNoteIDsOfNoteType(ctx context.Context, noteTypeID pgtype.U
 
 const listNotesInDeck = `-- name: ListNotesInDeck :many
 WITH ordered_notes AS (
-    SELECT n.id, n.fields ->> nt.sort_field_idx AS sort_text, n.tags, n.modified_at, nt.name AS note_type_name,
+    SELECT n.id, COALESCE(n.fields ->> nt.sort_field_idx, '')::text AS sort_text, n.tags, n.modified_at, nt.name AS note_type_name,
            n.release_day,   -- the lesson this note is assigned to (#242); gate-only, never an order
            count(c.id) AS card_count,
            deckshare_new_card_key(min(c.import_due_position))::bigint AS sort_key,
@@ -474,7 +474,7 @@ type ListNotesInDeckParams struct {
 
 type ListNotesInDeckRow struct {
 	ID           pgtype.UUID
-	SortText     interface{}
+	SortText     string
 	Tags         []string
 	ModifiedAt   pgtype.Timestamptz
 	NoteTypeName string

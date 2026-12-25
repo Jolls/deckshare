@@ -14,7 +14,7 @@
         {{range .Flags}}
         <tr>
             <td>{{.FlaggedByEmail}}{{if .FlaggedByDisplayName}} ({{.FlaggedByDisplayName}}){{end}}</td>
-            <td>{{if $.Deck.CanEditContent}}<a href="/notes/{{.NoteID}}/edit">{{.Label}}</a>{{else}}{{.Label}}{{end}}</td>
+            <td>{{if $.Deck.CanEditContent}}<a href="/notes/{{.NoteID}}/edit">{{listText .Label}}</a>{{else}}{{listText .Label}}{{end}}</td>
             <td>{{.Comment}}</td>
             <td>{{.CreatedDisplay}}</td>
             <td>

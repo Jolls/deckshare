@@ -129,9 +129,29 @@ func hintFilter(fieldName, value string) string {
 var typeGapRe = regexp.MustCompile(`(?i)<br\b[^>]*>|</?(?:div|p|li|ul|ol|tr|td|h[1-6])\b[^>]*>|\[sound:[^\]]*\]`)
 
 // typeExpected is the text a learner has to type for a field: one line, no markup or audio (#226).
+// ListText shows the same text, so a rule that is only about typing does not belong here.
 func typeExpected(value string) string {
 	text := html.UnescapeString(stripHTMLTags(typeGapRe.ReplaceAllString(value, " ")))
 	return strings.Join(strings.Fields(text), " ")
+}
+
+var soundRe = regexp.MustCompile(`\[sound:([^\]]*)\]`)
+
+// ListText is what a list of notes shows for a field: its text on one line or, when it has none, the
+// names of its image and audio files (#351). Plain text, not HTML: the caller escapes it.
+func ListText(value string) string {
+	if text := typeExpected(value); text != "" {
+		return text
+	}
+	var names []string
+	mapImgSrcs(value, func(src string) string {
+		names = append(names, decodeFilename(src))
+		return src
+	})
+	for _, m := range soundRe.FindAllStringSubmatch(value, -1) {
+		names = append(names, html.UnescapeString(m[1]))
+	}
+	return strings.Join(names, " ")
 }
 
 // typeFilter builds the {{type:Field}} placeholder (architecture.md §8's fourth bullet): no

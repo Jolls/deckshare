@@ -52,6 +52,48 @@ func TestProgressTemplateRenders(t *testing.T) {
 	}
 }
 
+// The flags page and the lapse hotspots name a card by its note's first field, shown as text and not
+// as HTML, whether or not the label is a link to the note (#351).
+func TestCardLabels_PlainText(t *testing.T) {
+	pages, err := parseTemplates()
+	if err != nil {
+		t.Fatalf("parseTemplates: %v", err)
+	}
+	labels := map[string]string{
+		"<b>AT&amp;T</b>":                       "AT&amp;T",
+		`<img src="map.png">`:                   "map.png",
+		"&lt;script&gt;alert(1)&lt;/script&gt;": "&lt;script&gt;alert(1)&lt;/script&gt;",
+	}
+	for _, canEdit := range []bool{true, false} {
+		for label, want := range labels {
+			data := map[string]map[string]any{
+				"flags": {
+					"Deck":  db.GetDeckForFlagsRow{CanEditContent: canEdit},
+					"Flags": []flagRow{{Label: label}}, "Status": flagStatusOpen,
+				},
+				"progress": {
+					"Deck": db.GetDeckForProgressRow{CanEditContent: canEdit}, "AsOf": time.Now(), "RosterSize": 0,
+					"Page": 0, "HasNextPage": false, "Hotspots": []lapseHotspotRow{{Label: label}},
+				},
+			}
+			for page, d := range data {
+				d["User"] = db.User{}
+				var buf bytes.Buffer
+				if err := pages[page].ExecuteTemplate(&buf, "layout", d); err != nil {
+					t.Fatalf("execute %s template: %v", page, err)
+				}
+				cell := "<td>" + want + "</td>"
+				if canEdit {
+					cell = `/edit">` + want + "</a></td>"
+				}
+				if !strings.Contains(buf.String(), cell) {
+					t.Errorf("%s page, canEdit=%v: no cell %s for label %s", page, canEdit, cell, label)
+				}
+			}
+		}
+	}
+}
+
 // Every 404 case collapses "deck absent", "deck invisible", and "caller lacks can_view_progress"
 // into one outcome (CLAUDE.md §10.5, docs/schema.md) -- and specifically the cases #87's plan
 // calls out (§0.1): can_manage_access alone doesn't grant progress read, neither does can_study

@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/Jolls/deckshare/internal/db"
+	noterender "github.com/Jolls/deckshare/internal/render"
 	"github.com/Jolls/deckshare/web"
 )
 
@@ -37,10 +38,11 @@ var pagePartials = map[string][]string{
 }
 
 // pageFuncs feed the layout/header chrome (version footer, what's-new bar) from package state, so
-// no handler's view struct has to carry them (#266).
+// no handler's view struct has to carry them (#266). listText is how lists of notes and cards show a field (#351).
 var pageFuncs = template.FuncMap{
 	"appVersion":   func() string { return appVersion },
 	"showWhatsNew": showWhatsNew,
+	"listText":     noterender.ListText,
 }
 
 func parseTemplates() (map[string]*template.Template, error) {
