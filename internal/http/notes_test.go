@@ -1387,3 +1387,25 @@ func TestBulkTagRemove_OversizedTagStillRemovable(t *testing.T) {
 		t.Errorf("cardinality = %d, want 1", n)
 	}
 }
+
+// #224: only a right-to-left field's textarea gets dir="rtl", on the add and the edit form.
+func TestNoteForm_RTLField(t *testing.T) {
+	f := newFieldFlagFixture(t)
+	f.exec(t, `UPDATE fields SET is_rtl = true WHERE id = $1`, f.back)
+	deckPath := doRequest(f.handler, "POST", "/decks", "name=D", f.cookie, "http://example.com").Header().Get("Location")
+	addNotes(t, f.handler, f.cookie, deckPath, f.id, 1)
+	var noteID string
+	if err := f.tx.QueryRow(context.Background(), `SELECT id FROM notes WHERE note_type_id = $1`, f.id).Scan(&noteID); err != nil {
+		t.Fatalf("lookup note: %v", err)
+	}
+
+	for _, tc := range []struct{ name, path, front, back string }{
+		{"add", deckPath + "/notes/new?note_type_id=" + f.id, `<textarea name="field[]"></textarea>`, `<textarea name="field[]" dir="rtl"></textarea>`},
+		{"edit", "/notes/" + noteID + "/edit", `<textarea name="field[]">Q0</textarea>`, `<textarea name="field[]" dir="rtl">A0</textarea>`},
+	} {
+		page := doRequest(f.handler, "GET", tc.path, "", f.cookie, "").Body.String()
+		if strings.Count(page, tc.front) != 1 || strings.Count(page, tc.back) != 1 {
+			t.Errorf("%s form: want one %s and one %s: %s", tc.name, tc.front, tc.back, page)
+		}
+	}
+}

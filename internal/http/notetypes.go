@@ -234,7 +234,7 @@ func registerNoteTypeRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 			return
 		}
 
-		fields, ok := parseFieldEdits(w, r)
+		fields, sortFieldIdx, ok := parseFieldEdits(w, r)
 		if !ok {
 			return
 		}
@@ -277,6 +277,10 @@ func registerNoteTypeRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 			return
 		}
 
+		if sortFieldIdx < 0 {
+			sortFieldIdx = followSortField(nt.SortFieldIdx, existingFields, fields)
+		}
+
 		structural := db.FieldOrderChanged(existingFields, fields) || db.TemplateOrderChanged(existingTemplates, templates)
 		noteCount, err := q.CountNotesOfNoteType(r.Context(), id)
 		if err != nil {
@@ -293,7 +297,7 @@ func registerNoteTypeRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 			render(w, pages["notetype_form"], http.StatusOK, map[string]any{
 				"User": user, "NoteType": nt, "Fields": previewFields(fields), "Templates": previewTemplates(templates),
 				"ConfirmStructuralChange": true, "Preview": preview,
-				"Name": name, "Css": css,
+				"Name": name, "Css": css, "SortFieldIdx": sortFieldIdx,
 			})
 			return
 		}
@@ -304,7 +308,7 @@ func registerNoteTypeRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 		}
 		defer func() { _ = tx.Rollback(r.Context()) }()
 
-		err = db.UpdateNoteType(r.Context(), tx, user.ID, id, name, css, 0, fields, templates)
+		err = db.UpdateNoteType(r.Context(), tx, user.ID, id, name, css, sortFieldIdx, fields, templates)
 		if err != nil {
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
@@ -411,18 +415,30 @@ func trimmedNonEmpty(vals []string) []string {
 // position (#89's plain-HTML reorder affordance). A blank name (after trim) is today's "remove via
 // blank" convention -- the row is dropped, not carried forward as an edit. A stable sort means an
 // untouched position value never reorders a row relative to its submission-order siblings.
-func parseFieldEdits(w http.ResponseWriter, r *http.Request) ([]db.FieldEdit, bool) {
+//
+// field_rtl (checkboxes) and sort_field (a radio) are each valued with a row's index in the
+// submitted arrays, not parallel to them: a browser omits unticked boxes (#224). The returned sort
+// index is the chosen field's place in the returned slice, or -1 if none was chosen or its row was
+// dropped.
+func parseFieldEdits(w http.ResponseWriter, r *http.Request) ([]db.FieldEdit, int32, bool) {
 	ids := r.PostForm["field_id[]"]
 	names := r.PostForm["field_name[]"]
 	positions := r.PostForm["field_position[]"]
 	if len(ids) != len(names) || len(names) != len(positions) {
 		badRequest(w)
-		return nil, false
+		return nil, 0, false
+	}
+	rtlRows, rtlOK := fieldRowIndexes(r.PostForm["field_rtl"], len(names))
+	sortRows, sortOK := fieldRowIndexes(r.PostForm["sort_field"], len(names))
+	if !rtlOK || !sortOK {
+		badRequest(w)
+		return nil, 0, false
 	}
 
 	type entry struct {
 		edit     db.FieldEdit
 		position int
+		row      int
 	}
 	entries := make([]entry, 0, len(names))
 	for i, name := range names {
@@ -434,23 +450,57 @@ func parseFieldEdits(w http.ResponseWriter, r *http.Request) ([]db.FieldEdit, bo
 		if ids[i] != "" {
 			if err := fieldID.Scan(ids[i]); err != nil {
 				badRequest(w)
-				return nil, false
+				return nil, 0, false
 			}
 		}
 		pos, err := strconv.Atoi(positions[i])
 		if err != nil {
 			badRequest(w)
-			return nil, false
+			return nil, 0, false
 		}
-		entries = append(entries, entry{edit: db.FieldEdit{ID: fieldID, Name: name}, position: pos})
+		entries = append(entries, entry{
+			edit:     db.FieldEdit{ID: fieldID, Name: name, IsRTL: rtlRows[i]},
+			position: pos,
+			row:      i,
+		})
 	}
 	slices.SortStableFunc(entries, func(a, b entry) int { return cmp.Compare(a.position, b.position) })
 
+	sortFieldIdx := int32(-1)
 	out := make([]db.FieldEdit, len(entries))
 	for i, e := range entries {
 		out[i] = e.edit
+		if sortRows[e.row] {
+			sortFieldIdx = int32(i)
+		}
+	}
+	return out, sortFieldIdx, true
+}
+
+// fieldRowIndexes marks which of the n field rows the posted indexes name, rejecting any that name
+// none of them.
+func fieldRowIndexes(vals []string, n int) ([]bool, bool) {
+	out := make([]bool, n)
+	for _, v := range vals {
+		row, err := strconv.Atoi(v)
+		if err != nil || row < 0 || row >= n {
+			return nil, false
+		}
+		out[row] = true
 	}
 	return out, true
+}
+
+// followSortField is the current sort field's index after an edit that didn't choose a kept one: the
+// field is followed by id, and the first field takes over if it was removed.
+func followSortField(current int32, existing []db.Field, fields []db.FieldEdit) int32 {
+	for _, ex := range existing {
+		if ex.Ordinal == current {
+			i := slices.IndexFunc(fields, func(f db.FieldEdit) bool { return f.ID == ex.ID })
+			return int32(max(i, 0))
+		}
+	}
+	return 0
 }
 
 // parseTemplateEdits is parseFieldEdits's template-side counterpart, over
@@ -503,13 +553,14 @@ func parseTemplateEdits(w http.ResponseWriter, r *http.Request) ([]db.TemplateEd
 }
 
 // previewFieldRow/previewTemplateRow give the confirmation page (#89) the same {{.ID}}/{{.Name}}/
-// {{.Qfmt}}/{{.Afmt}}/{{.Ordinal}} shape web/templates/notetype_form.html already renders for
-// db.Field/db.Template on the ordinary edit page, but built from the submitted, already-sorted
+// {{.IsRtl}}/{{.Qfmt}}/{{.Afmt}}/{{.Ordinal}} shape web/templates/notetype_form.html already renders
+// for db.Field/db.Template on the ordinary edit page, but built from the submitted, already-sorted
 // []db.FieldEdit/[]db.TemplateEdit -- .Ordinal here is really "submitted position," not a stored
 // row's ordinal, since these fields/templates have not been written yet.
 type previewFieldRow struct {
 	ID      pgtype.UUID
 	Name    string
+	IsRtl   bool
 	Ordinal int32
 }
 
@@ -524,7 +575,7 @@ type previewTemplateRow struct {
 func previewFields(fields []db.FieldEdit) []previewFieldRow {
 	out := make([]previewFieldRow, len(fields))
 	for i, f := range fields {
-		out[i] = previewFieldRow{ID: f.ID, Name: f.Name, Ordinal: int32(i)}
+		out[i] = previewFieldRow{ID: f.ID, Name: f.Name, IsRtl: f.IsRTL, Ordinal: int32(i)}
 	}
 	return out
 }

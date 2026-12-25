@@ -3,8 +3,10 @@ package http
 import (
 	"context"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1334,5 +1336,296 @@ func TestNoteTypeEdit_LimitsEnforced(t *testing.T) {
 	w := doRequest(handler, "POST", path, v.Encode(), cookie, "http://example.com")
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("64-field edit status = %d, want 303: %.200s", w.Code, w.Body.String())
+	}
+}
+
+// fieldFlagFixture is one user's own "Basic2" (Front, Back) for the #224 field-attribute tests.
+type fieldFlagFixture struct {
+	tx                pgx.Tx
+	handler           http.Handler
+	cookie            *http.Cookie
+	id                string
+	front, back, tmpl string
+}
+
+func newFieldFlagFixture(t *testing.T) fieldFlagFixture {
+	t.Helper()
+	tx := beginTx(t)
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	email := testEmail()
+	cookie := loginCookie(t, tx, a, email, "correct-horse-battery")
+	id := createOwnBasic2(t, tx, handler, cookie, email)
+	front, back, tmpl := lookupFieldAndTemplate(t, tx, id)
+	return fieldFlagFixture{tx: tx, handler: handler, cookie: cookie, id: id, front: front, back: back, tmpl: tmpl}
+}
+
+func (f fieldFlagFixture) body() url.Values {
+	return renameNoteTypeEditBody("Basic2", f.front, f.back, f.tmpl)
+}
+
+func (f fieldFlagFixture) exec(t *testing.T, query string, args ...any) {
+	t.Helper()
+	if _, err := f.tx.Exec(context.Background(), query, args...); err != nil {
+		t.Fatalf("exec %q: %v", query, err)
+	}
+}
+
+// save posts an edit that must apply without a confirmation page.
+func (f fieldFlagFixture) save(t *testing.T, v url.Values) {
+	t.Helper()
+	w := doRequest(f.handler, "POST", "/note-types/"+f.id+"/edit", v.Encode(), f.cookie, "http://example.com")
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("edit status = %d, want 303: %s", w.Code, w.Body.String())
+	}
+}
+
+var hiddenInputRe = regexp.MustCompile(`<input type="hidden" name="([^"]*)" value="([^"]*)">`)
+
+// saveConfirmed posts a structural edit, then submits the confirmation page's own hidden inputs,
+// the way the browser would.
+func (f fieldFlagFixture) saveConfirmed(t *testing.T, v url.Values) {
+	t.Helper()
+	w := doRequest(f.handler, "POST", "/note-types/"+f.id+"/edit", v.Encode(), f.cookie, "http://example.com")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Confirm note type change") {
+		t.Fatalf("edit status = %d, want the confirmation page: %s", w.Code, w.Body.String())
+	}
+	confirmed := url.Values{}
+	for _, m := range hiddenInputRe.FindAllStringSubmatch(w.Body.String(), -1) {
+		confirmed.Add(html.UnescapeString(m[1]), html.UnescapeString(m[2]))
+	}
+	f.save(t, confirmed)
+}
+
+func (f fieldFlagFixture) sortFieldIdx(t *testing.T) int64 {
+	t.Helper()
+	return countRows(t, f.tx, `SELECT sort_field_idx FROM note_types WHERE id = $1`, f.id)
+}
+
+// rtlFields returns the names of the note type's right-to-left fields, in field order.
+func (f fieldFlagFixture) rtlFields(t *testing.T) string {
+	t.Helper()
+	var names string
+	if err := f.tx.QueryRow(context.Background(),
+		`SELECT coalesce(string_agg(name, ',' ORDER BY ordinal), '') FROM fields WHERE note_type_id = $1 AND is_rtl`, f.id,
+	).Scan(&names); err != nil {
+		t.Fatalf("select rtl fields: %v", err)
+	}
+	return names
+}
+
+// #224: font, size and sticky have no control on the edit page, so saving it must leave them alone.
+func TestNoteTypeEdit_KeepsInertFieldAttributes(t *testing.T) {
+	f := newFieldFlagFixture(t)
+	f.exec(t, `UPDATE fields SET font = 'Amiri', size = 31, sticky = true WHERE id = $1`, f.back)
+
+	v := f.body()
+	v["field_name[]"][1] = "Rear"
+	v["field_position[]"] = []string{"1", "0"}
+	f.save(t, v)
+
+	if n := countRows(t, f.tx,
+		`SELECT count(*) FROM fields WHERE id = $1 AND name = 'Rear' AND ordinal = 0 AND font = 'Amiri' AND size = 31 AND sticky`, f.back); n != 1 {
+		t.Error("font, size and sticky should survive a rename and reorder")
+	}
+}
+
+// #224: an edit that says nothing about the sort field used to reset it to the first field.
+func TestNoteTypeEdit_KeepsSortField(t *testing.T) {
+	t.Run("css-only edit", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		f.exec(t, `UPDATE note_types SET sort_field_idx = 1 WHERE id = $1`, f.id)
+		v := f.body()
+		v.Set("css", ".card { color: red }")
+		f.save(t, v)
+		if got := f.sortFieldIdx(t); got != 1 {
+			t.Errorf("sort_field_idx = %d, want 1", got)
+		}
+	})
+	t.Run("follows the field when it moves", func(t *testing.T) {
+		f := newFieldFlagFixture(t) // sorts by Front, index 0
+		v := f.body()
+		v["field_position[]"] = []string{"1", "0"}
+		f.save(t, v)
+		if got := f.sortFieldIdx(t); got != 1 {
+			t.Errorf("sort_field_idx = %d, want 1 (Front's new position)", got)
+		}
+	})
+	t.Run("first field once it is removed", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		f.exec(t, `UPDATE note_types SET sort_field_idx = 1 WHERE id = $1`, f.id)
+		v := f.body()
+		v["field_name[]"][1] = ""
+		f.save(t, v)
+		if got := f.sortFieldIdx(t); got != 0 {
+			t.Errorf("sort_field_idx = %d, want 0", got)
+		}
+	})
+}
+
+func TestNoteTypeEdit_SortField(t *testing.T) {
+	t.Run("chosen field is stored, preselected and listed", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		deckPath := doRequest(f.handler, "POST", "/decks", "name=D", f.cookie, "http://example.com").Header().Get("Location")
+		addNotes(t, f.handler, f.cookie, deckPath, f.id, 1)
+
+		v := f.body()
+		v.Set("sort_field", "1")
+		f.save(t, v)
+		if got := f.sortFieldIdx(t); got != 1 {
+			t.Errorf("sort_field_idx = %d, want 1", got)
+		}
+		page := doRequest(f.handler, "GET", "/note-types/"+f.id+"/edit", "", f.cookie, "").Body.String()
+		if !strings.Contains(page, `name="sort_field" value="1" checked>`) || strings.Contains(page, `name="sort_field" value="0" checked>`) {
+			t.Errorf("edit page should preselect only Back: %s", page)
+		}
+		if list := doRequest(f.handler, "GET", deckPath, "", f.cookie, "").Body.String(); !strings.Contains(list, "<td>A0</td>") {
+			t.Errorf("note list should show Back's value: %s", list)
+		}
+	})
+	t.Run("follows a reorder through the confirmation page", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		deckPath := doRequest(f.handler, "POST", "/decks", "name=D", f.cookie, "http://example.com").Header().Get("Location")
+		addNotes(t, f.handler, f.cookie, deckPath, f.id, 1)
+
+		v := f.body()
+		v["field_position[]"] = []string{"1", "0"}
+		v.Set("sort_field", "0") // Front, which moves to index 1
+		f.saveConfirmed(t, v)
+		if got := f.sortFieldIdx(t); got != 1 {
+			t.Errorf("sort_field_idx = %d, want 1 (Front's new position)", got)
+		}
+		if list := doRequest(f.handler, "GET", deckPath, "", f.cookie, "").Body.String(); !strings.Contains(list, "<td>Q0</td>") {
+			t.Errorf("note list should still show Front's value: %s", list)
+		}
+	})
+	t.Run("removing another field does not shift the choice", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		v := f.body()
+		v["field_name[]"][0] = "" // row 0 dropped
+		v.Add("field_id[]", "")
+		v.Add("field_name[]", "Extra")
+		v.Add("field_position[]", "2")
+		v.Set("sort_field", "2") // Extra, stored at index 1
+		f.save(t, v)
+		if got := f.sortFieldIdx(t); got != 1 {
+			t.Errorf("sort_field_idx = %d, want 1 (Extra)", got)
+		}
+	})
+	t.Run("choosing the blank new-field row changes nothing", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		f.exec(t, `UPDATE note_types SET sort_field_idx = 1 WHERE id = $1`, f.id)
+		v := f.body()
+		v.Add("field_id[]", "")
+		v.Add("field_name[]", "")
+		v.Add("field_position[]", "2")
+		v.Set("sort_field", "2")
+		f.save(t, v)
+		if got := f.sortFieldIdx(t); got != 1 {
+			t.Errorf("sort_field_idx = %d, want 1", got)
+		}
+	})
+	t.Run("removing the chosen field falls back to the first", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		f.exec(t, `UPDATE note_types SET sort_field_idx = 1 WHERE id = $1`, f.id)
+		v := f.body()
+		v["field_name[]"][1] = ""
+		v.Set("sort_field", "1")
+		f.save(t, v)
+		if got := f.sortFieldIdx(t); got != 0 {
+			t.Errorf("sort_field_idx = %d, want 0", got)
+		}
+	})
+}
+
+func TestNoteTypeEdit_RTL(t *testing.T) {
+	t.Run("set and cleared", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		v := f.body()
+		v.Set("field_rtl", "1")
+		f.save(t, v)
+		if got := f.rtlFields(t); got != "Back" {
+			t.Errorf("right-to-left fields = %q, want Back", got)
+		}
+		page := doRequest(f.handler, "GET", "/note-types/"+f.id+"/edit", "", f.cookie, "").Body.String()
+		if !strings.Contains(page, `name="field_rtl" value="1" checked>`) || strings.Contains(page, `name="field_rtl" value="0" checked>`) {
+			t.Errorf("edit page should tick only Back: %s", page)
+		}
+
+		f.exec(t, `UPDATE fields SET is_rtl = true WHERE id = $1`, f.back)
+		f.save(t, f.body())
+		if got := f.rtlFields(t); got != "" {
+			t.Errorf("right-to-left fields = %q, want none after unticking", got)
+		}
+	})
+	t.Run("survives the confirmation page", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		deckPath := doRequest(f.handler, "POST", "/decks", "name=D", f.cookie, "http://example.com").Header().Get("Location")
+		addNotes(t, f.handler, f.cookie, deckPath, f.id, 1)
+		v := f.body()
+		v["field_position[]"] = []string{"1", "0"}
+		v.Set("field_rtl", "0")
+		f.saveConfirmed(t, v)
+		if got := f.rtlFields(t); got != "Front" {
+			t.Errorf("right-to-left fields = %q, want Front", got)
+		}
+	})
+	t.Run("on a new field", func(t *testing.T) {
+		f := newFieldFlagFixture(t)
+		v := f.body()
+		v.Add("field_id[]", "")
+		v.Add("field_name[]", "Extra")
+		v.Add("field_position[]", "2")
+		v.Set("field_rtl", "2")
+		f.save(t, v)
+		if got := f.rtlFields(t); got != "Extra" {
+			t.Errorf("right-to-left fields = %q, want Extra", got)
+		}
+	})
+}
+
+func TestNoteTypeEdit_BadFieldFlags_400(t *testing.T) {
+	for _, key := range []string{"field_rtl", "sort_field"} {
+		for _, val := range []string{"x", "", "-1", "2"} {
+			t.Run(key+"="+val, func(t *testing.T) {
+				f := newFieldFlagFixture(t)
+				v := f.body()
+				v.Set("name", "Renamed")
+				v.Set(key, val)
+				w := doRequest(f.handler, "POST", "/note-types/"+f.id+"/edit", v.Encode(), f.cookie, "http://example.com")
+				if w.Code != http.StatusBadRequest {
+					t.Errorf("status = %d, want 400", w.Code)
+				}
+				if n := countRows(t, f.tx, `SELECT count(*) FROM note_types WHERE id = $1 AND name = 'Basic2'`, f.id); n != 1 {
+					t.Error("a rejected edit must not write anything")
+				}
+			})
+		}
+	}
+}
+
+func TestNoteTypeReadOnly_ShowsFieldFlags(t *testing.T) {
+	tx := beginTx(t)
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	ownerEmail, mateEmail := testEmail(), testEmail()
+	ownerCookie := loginCookie(t, tx, a, ownerEmail, "correct-horse-battery")
+	mateCookie := loginCookie(t, tx, a, mateEmail, "correct-horse-battery")
+	ctx := context.Background()
+
+	id := createOwnBasic2(t, tx, handler, ownerCookie, ownerEmail)
+	deckPath := doRequest(handler, "POST", "/decks", "name=D", ownerCookie, "http://example.com").Header().Get("Location")
+	addNotes(t, handler, ownerCookie, deckPath, id, 1)
+	grantViewer(t, tx, strings.TrimPrefix(deckPath, "/decks/"), userID(t, ctx, tx, mateEmail))
+	if _, err := tx.Exec(ctx, `UPDATE note_types SET sort_field_idx = 1 WHERE id = $1`, id); err != nil {
+		t.Fatalf("set sort field: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE fields SET is_rtl = true WHERE note_type_id = $1 AND name = 'Front'`, id); err != nil {
+		t.Fatalf("set right-to-left: %v", err)
+	}
+
+	page := doRequest(handler, "GET", "/note-types/"+id+"/edit", "", mateCookie, "").Body.String()
+	for _, want := range []string{"<div>Front · Right-to-left</div>", "<div>Back · Sort field</div>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("read-only view should contain %q: %s", want, page)
+		}
 	}
 }

@@ -5,7 +5,7 @@ SELECT * FROM templates WHERE note_type_id = $1 ORDER BY ordinal;
 INSERT INTO templates (note_type_id, ordinal, name, qfmt, afmt) VALUES ($1,$2,$3,$4,$5) RETURNING *;
 
 -- Renames/re-formats AND repositions a kept template in one statement (#89), same reasoning as
--- UpdateFieldNameAndOrdinal -- templates.ordinal is likewise not UNIQUE-constrained.
+-- UpdateField -- templates.ordinal is likewise not UNIQUE-constrained.
 -- name: UpdateTemplateContentAndOrdinal :execrows
 UPDATE templates SET name = sqlc.arg(name), qfmt = sqlc.arg(qfmt), afmt = sqlc.arg(afmt),
                      ordinal = sqlc.arg(ordinal)

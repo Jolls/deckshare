@@ -1,59 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
+import { addBasicNote, createDeck, ownerState, signUp, studyWith, throwawayEmail } from './helpers';
 
 // Drives a real browser through signup -> deck -> note -> review, the path CLAUDE.md §10
 // priority 6 and issue #100 want covered: nothing else in the repo exercises web/static/review.js
 // against a live server, so a wiring regression there (keybindings, the flush debounce, the
 // Origin/CSRF-carrying fetch) would ship undetected.
 
-const PASSWORD = 'correct-horse-battery-staple';
-const throwawayEmail = () => `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
-
-async function signUp(page: Page, email: string) {
-  await page.goto('/signup');
-  await page.fill('#email', email);
-  await page.fill('#display_name', 'E2E Reviewer');
-  await page.fill('#password', PASSWORD);
-  await page.getByRole('button', { name: 'Sign up' }).click();
-  await expect(page).toHaveURL(/\/decks$/);
-}
-
-// One account for every test that only looks at its own deck: sign-ups are limited to 5 per IP
-// per window (internal/auth/auth.go), which a user per test plus CI's retry would exhaust.
-let sharedEmail = '';
-async function signInShared(page: Page) {
-  if (!sharedEmail) {
-    const email = throwawayEmail();
-    await signUp(page, email);
-    sharedEmail = email;
-    return;
-  }
-  await page.goto('/login');
-  await page.fill('#email', sharedEmail);
-  await page.fill('#password', PASSWORD);
-  await page.getByRole('button', { name: 'Log in' }).click();
-  await expect(page).toHaveURL(/\/decks$/);
-}
-
-async function createDeck(page: Page, deckName: string) {
-  await page.goto('/decks/new');
-  await page.fill('#name', deckName);
-  await page.getByRole('button', { name: 'Create deck' }).click();
-  await expect(page).toHaveURL(/\/decks\/[0-9a-f-]{36}$/);
-}
-
-// Starts and ends on the deck page. Basic/Cloze are auto-seeded on signup
-// (internal/auth/notetypes.go); one Basic note is one New card, due immediately.
-async function addBasicNote(page: Page, front: string, back: string, noteType = 'Basic') {
-  await page.getByRole('button', { name: 'Add note' }).click();
-  await page.getByLabel('Note type').selectOption({ label: noteType });
-  await page.getByRole('button', { name: 'Continue' }).click();
-
-  const fields = page.locator('textarea[name="field[]"]');
-  await fields.nth(0).fill(front);
-  await fields.nth(1).fill(back);
-  await page.getByRole('button', { name: 'Add note' }).click();
-  await expect(page).toHaveURL(/\/decks\/[0-9a-f-]{36}$/);
-}
+test.use({ storageState: ownerState });
 
 async function createDeckWithDueCard(page: Page, deckName: string) {
   await createDeck(page, deckName);
@@ -61,7 +14,6 @@ async function createDeckWithDueCard(page: Page, deckName: string) {
 }
 
 test('keyboard grading POSTs the batch within the flush debounce window', async ({ page }) => {
-  await signInShared(page);
   await createDeckWithDueCard(page, `E2E Deck ${Date.now()}`);
 
   await page.getByRole('button', { name: 'Study' }).click();
@@ -96,8 +48,9 @@ test('keyboard grading POSTs the batch within the flush debounce window', async 
 
 // #330: Study All mixes decks, so each report must be filed against the deck of the card on
 // screen, not one deck for the whole page.
-test("Study All reports a problem against the card's own deck", async ({ page }) => {
-  await signUp(page, throwawayEmail());
+test("Study All reports a problem against the card's own deck", async ({ page, context }) => {
+  await context.clearCookies();
+  await signUp(page, throwawayEmail()); // its own account: /study mixes every deck the account has
   const deckURLs: Record<string, string> = {};
   for (const name of ['Alpha', 'Beta']) {
     await createDeck(page, name);
@@ -132,7 +85,6 @@ test("Study All reports a problem against the card's own deck", async ({ page })
 
 // #331: a card that comes back this session is not finished, so Again holds the bar still.
 test('progress bar holds on a repeat and ends full', async ({ page }) => {
-  await signInShared(page);
   await createDeck(page, `E2E Progress ${Date.now()}`);
   await addBasicNote(page, 'Question one', 'Answer');
   await addBasicNote(page, 'Question two', 'Answer');
@@ -167,7 +119,6 @@ test('progress bar holds on a repeat and ends full', async ({ page }) => {
 // again when its next batch arrives.
 test('Keep studying adds the whole extra round to the progress bar', async ({ page, baseURL }) => {
   const perDay = 21;
-  await signInShared(page);
   await createDeck(page, `E2E Extra ${Date.now()}`);
   const deckURL = page.url();
 
@@ -214,27 +165,8 @@ test('Keep studying adds the whole extra round to the progress bar', async ({ pa
 });
 
 // Anki's stock "type in the answer" templates (#226): the box on the front, the comparison on the back.
-async function createTypedAnswerDeck(page: Page, notes: [string, string][]) {
-  const noteType = `Typed ${Date.now()}`;
-  await page.goto('/note-types/new');
-  await page.fill('#name', noteType);
-  await page.locator('input[name="field_name[]"]').nth(0).fill('Front');
-  await page.locator('input[name="field_name[]"]').nth(1).fill('Back');
-  await page.locator('input[name="template_name[]"]').fill('Card 1');
-  await page.locator('textarea[name="qfmt[]"]').fill('{{Front}}<br>{{type:Back}}');
-  await page.locator('textarea[name="afmt[]"]').fill('{{Front}}<hr>{{type:Back}}');
-  await page.getByRole('button', { name: 'Create note type' }).click();
-  await expect(page).not.toHaveURL(/\/note-types\/new$/);
-
-  await createDeck(page, `E2E ${noteType}`);
-  for (const [front, back] of notes) await addBasicNote(page, front, back, noteType);
-  await page.getByRole('button', { name: 'Study' }).click();
-  await expect(page.locator('#review-stage')).toBeVisible();
-}
-
 test('typed-answer card with nothing typed shows only the expected answer', async ({ page }) => {
-  await signInShared(page);
-  await createTypedAnswerDeck(page, [['Capital of France?', 'Paris']]);
+  await studyWith(page, '{{type:Back}}', [['Capital of France?', 'Paris']]);
   await page.getByRole('button', { name: 'Show Answer' }).click();
 
   const answer = page.locator('#review-stage .card-answer');
@@ -243,8 +175,7 @@ test('typed-answer card with nothing typed shows only the expected answer', asyn
 });
 
 test('typed answer is compared on reveal and never sent', async ({ page }) => {
-  await signInShared(page);
-  await createTypedAnswerDeck(page, [
+  await studyWith(page, '{{type:Back}}', [
     ['Wrong', 'Paris'], ['Exact', 'Paris'], ['Case', 'Paris'], ['Accent', 'élite'], ['Markup', 'Paris'],
   ]);
   const sentEvents: Record<string, unknown>[] = [];
@@ -304,8 +235,7 @@ test('typed answer is compared on reveal and never sent', async ({ page }) => {
 
 // #229: the session must survive an edit, so the note opens in its own tab.
 test("E opens the card's note in a new tab and keeps the session", async ({ page, context }) => {
-  await signUp(page, throwawayEmail());
-  await createDeckWithDueCard(page, 'Edit from review');
+  await createDeckWithDueCard(page, `Edit from review ${Date.now()}`);
   await page.getByRole('button', { name: 'Study' }).click();
   const stage = page.locator('#review-stage');
   await expect(stage).toBeVisible();

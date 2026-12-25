@@ -15,8 +15,15 @@ func TypeAnswerInput(r Rendered) template.HTML {
 	if r.Type == nil {
 		return r.HTML
 	}
-	widget := `<input type="text" class="type-answer" data-expected="` + html.EscapeString(r.Type.Expected) +
-		`" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type the answer">`
+	modifiers := ""
+	if r.Type.IgnoreCase {
+		modifiers += " data-ignore-case"
+	}
+	if r.Type.IgnoreAccents {
+		modifiers += " data-ignore-accents"
+	}
+	widget := `<input type="text" class="type-answer" data-expected="` + html.EscapeString(r.Type.Expected) + `"` + modifiers +
+		` autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type the answer">`
 	return template.HTML(strings.Replace(string(r.HTML), r.Type.Placeholder, widget, 1)) //nolint:gosec // r.HTML is already-sanitised card output; only a locally-built escaped widget is substituted
 }
 

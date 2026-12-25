@@ -343,21 +343,39 @@
     // code#typeans and the type* classes are the names Anki's manual gives deck authors to style.
     var result = document.createElement('code');
     result.id = 'typeans';
-    if (typed === expected) {
-      result.append(answerLine('Correct', [{ text: typed, cls: 'typeGood' }]));
+    var ignoreCase = 'ignoreCase' in box.dataset;
+    var ignoreAccents = 'ignoreAccents' in box.dataset;
+    var key = function (ch) { return answerKey(ch, ignoreCase, ignoreAccents); };
+    var typedChars = answerChars(typed, ignoreAccents);
+    var expectedChars = answerChars(expected, ignoreAccents);
+    var diff = diffChars(typedChars.map(key), expectedChars.map(key));
+    if (diff.typed.every(Boolean) && diff.expected.every(Boolean)) {
+      result.append(answerLine('Correct', [{ text: expected, cls: 'typeGood' }]));
     } else {
-      var diff = diffChars(Array.from(typed), Array.from(expected));
       result.append(
-        answerLine('You typed', answerRuns(typed, diff.typed, 'typeBad')),
-        answerLine('Correct answer', answerRuns(expected, diff.expected, 'typeMissed'))
+        answerLine('You typed', answerRuns(typedChars, diff.typed, 'typeBad')),
+        answerLine('Correct answer', answerRuns(expectedChars, diff.expected, 'typeMissed'))
       );
     }
     slot.replaceChildren(result);
   }
 
-  // Case and accents count, as in Anki by default; how an accent is encoded, and spacing, don't.
+  // Case and accents count unless the card says otherwise ({{type:ci:…}}, {{type:nc:…}}, #342); how
+  // an accent is encoded, and spacing, never do.
   function normaliseAnswer(s) {
     return s.normalize('NFC').replace(/\s+/g, ' ').trim();
+  }
+
+  // Splits an answer into what is compared one by one. When accents are ignored, a letter keeps its
+  // combining marks (Arabic vowel signs stay separate characters even in NFC).
+  function answerChars(s, ignoreAccents) {
+    return ignoreAccents ? s.match(/\P{M}\p{M}*|\p{M}+/gu) || [] : Array.from(s);
+  }
+
+  // Upper case, because it folds more pairs than lower case does (the two Greek small sigmas).
+  function answerKey(ch, ignoreCase, ignoreAccents) {
+    if (ignoreAccents) ch = ch.normalize('NFD').replace(/\p{M}/gu, '');
+    return ignoreCase ? ch.toUpperCase() : ch;
   }
 
   function answerLine(label, runs) {
@@ -376,9 +394,9 @@
   }
 
   // Groups consecutive characters with the same mark, so each run is one element.
-  function answerRuns(text, matched, otherCls) {
+  function answerRuns(chars, matched, otherCls) {
     var runs = [];
-    Array.from(text).forEach(function (ch, i) {
+    chars.forEach(function (ch, i) {
       var cls = matched[i] ? 'typeGood' : otherCls;
       var last = runs[runs.length - 1];
       if (last && last.cls === cls) last.text += ch;

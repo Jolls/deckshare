@@ -12,17 +12,23 @@ import (
 )
 
 const createField = `-- name: CreateField :one
-INSERT INTO fields (note_type_id, ordinal, name) VALUES ($1, $2, $3) RETURNING id, note_type_id, ordinal, name, font, size, is_rtl, sticky
+INSERT INTO fields (note_type_id, ordinal, name, is_rtl) VALUES ($1, $2, $3, $4) RETURNING id, note_type_id, ordinal, name, font, size, is_rtl, sticky
 `
 
 type CreateFieldParams struct {
 	NoteTypeID pgtype.UUID
 	Ordinal    int32
 	Name       string
+	IsRtl      bool
 }
 
 func (q *Queries) CreateField(ctx context.Context, arg CreateFieldParams) (Field, error) {
-	row := q.db.QueryRow(ctx, createField, arg.NoteTypeID, arg.Ordinal, arg.Name)
+	row := q.db.QueryRow(ctx, createField,
+		arg.NoteTypeID,
+		arg.Ordinal,
+		arg.Name,
+		arg.IsRtl,
+	)
 	var i Field
 	err := row.Scan(
 		&i.ID,
@@ -119,25 +125,28 @@ func (q *Queries) ListFieldsForNoteTypes(ctx context.Context, noteTypeIds []pgty
 	return items, nil
 }
 
-const updateFieldNameAndOrdinal = `-- name: UpdateFieldNameAndOrdinal :execrows
-UPDATE fields SET name = $1, ordinal = $2
-WHERE id = $3 AND note_type_id = $4
+const updateField = `-- name: UpdateField :execrows
+UPDATE fields SET name = $1, ordinal = $2, is_rtl = $3
+WHERE id = $4 AND note_type_id = $5
 `
 
-type UpdateFieldNameAndOrdinalParams struct {
+type UpdateFieldParams struct {
 	Name       string
 	Ordinal    int32
+	IsRtl      bool
 	ID         pgtype.UUID
 	NoteTypeID pgtype.UUID
 }
 
-// Renames AND repositions a kept field in one statement (#89): fields.ordinal has no UNIQUE
-// constraint (migrations/00004_fields.sql -- deliberately, for exactly this reason), so an
-// in-place ordinal reassignment, including a full permutation, is always collision-free.
-func (q *Queries) UpdateFieldNameAndOrdinal(ctx context.Context, arg UpdateFieldNameAndOrdinalParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateFieldNameAndOrdinal,
+// Renames AND repositions a kept field in one statement (#89), and sets its is_rtl (#224):
+// fields.ordinal has no UNIQUE constraint (migrations/00004_fields.sql -- deliberately, for
+// exactly this reason), so an in-place ordinal reassignment, including a full permutation, is
+// always collision-free.
+func (q *Queries) UpdateField(ctx context.Context, arg UpdateFieldParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateField,
 		arg.Name,
 		arg.Ordinal,
+		arg.IsRtl,
 		arg.ID,
 		arg.NoteTypeID,
 	)

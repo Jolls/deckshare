@@ -152,3 +152,27 @@ func renderClozeRecursive(s string, ctx *context, out *strings.Builder) {
 	}
 	out.WriteString(s[pos:])
 }
+
+// clozeExpected is what a learner types for {{type:cloze:Field}}: the active number's hidden
+// text, in source order, comma-separated. Parts that all read the same are asked for once.
+func clozeExpected(value string, ctx *context) string {
+	var parts []string
+	var collect func(s string)
+	collect = func(s string) {
+		for _, sp := range scanCloze(s) {
+			if !ctx.isCloze || sp.num != int(ctx.ordinal)+1 {
+				collect(sp.text)
+				continue
+			}
+			// A context with no active cloze reveals any marker nested in the hidden text.
+			if part := typeExpected(clozeFilter(sp.text, &context{})); part != "" {
+				parts = append(parts, part)
+			}
+		}
+	}
+	collect(value)
+	if len(slices.Compact(slices.Clone(parts))) == 1 {
+		return parts[0]
+	}
+	return strings.Join(parts, ", ")
+}

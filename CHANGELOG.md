@@ -8,6 +8,20 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.34] - 2026-12-24
+
+### Added
+- The note-type edit page sets each field's right-to-left direction, which the note form's text boxes
+  follow, and the field that notes are listed by ([#224](https://github.com/Jolls/deckshare/issues/224)).
+- `{{type:ci:Field}}`, `{{type:nc:Field}}` and `{{type:cloze:Field}}` answer boxes, in any combination
+  ([#342](https://github.com/Jolls/deckshare/issues/342)).
+- Browser tests for import, deck sharing, the note editor and settings
+  ([#236](https://github.com/Jolls/deckshare/issues/236)).
+
+### Fixed
+- Saving a note type no longer resets its sort field to the first field
+  ([#224](https://github.com/Jolls/deckshare/issues/224)).
+
 ## [0.3.33] - 2026-12-24
 
 ### Changed

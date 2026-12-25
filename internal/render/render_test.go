@@ -446,3 +446,110 @@ func TestRenderCard_TypeExpectedIsTypable(t *testing.T) {
 		}
 	}
 }
+
+func TestTypeFilter_UnsupportedCombinations(t *testing.T) {
+	for _, tt := range []struct{ tmpl, want string }{
+		{"{{type:text:Front}}", "[unsupported: type:text:Front]"},
+		{"{{text:type:Front}}", "[unsupported: type: not outermost]"},
+	} {
+		c, err := RenderCard(Template{Qfmt: tt.tmpl, Afmt: "x"}, note(Field{"Front", "x"}), 0, false)
+		if err != nil {
+			t.Fatalf("RenderCard(%q): %v", tt.tmpl, err)
+		}
+		if got := string(c.Question.HTML); got != tt.want {
+			t.Errorf("%s = %q, want %q", tt.tmpl, got, tt.want)
+		}
+		if c.Question.Type != nil {
+			t.Errorf("%s asked for an answer box", tt.tmpl)
+		}
+	}
+}
+
+// #342: ci, nc and cloze after type:, in any order, on either side.
+func TestTypeFilter_Modifiers(t *testing.T) {
+	for _, tt := range []struct {
+		filters                   string
+		ignoreCase, ignoreAccents bool
+		want                      string
+	}{
+		{"type:ci", true, false, "the {{c1::Élan}}"},
+		{"type:nc", false, true, "the {{c1::Élan}}"},
+		{"type:nc:ci", true, true, "the {{c1::Élan}}"},
+		{"type:ci:nc", true, true, "the {{c1::Élan}}"},
+		{"type:ci:ci", true, false, "the {{c1::Élan}}"},
+		{"type:cloze", false, false, "Élan"},
+		{"type:cloze:ci", true, false, "Élan"},
+		{"type:ci:cloze", true, false, "Élan"},
+		{"type:nc:cloze:ci", true, true, "Élan"},
+	} {
+		tag := "{{" + tt.filters + ":Text}}"
+		c, err := RenderCard(Template{Qfmt: tag, Afmt: tag}, note(Field{"Text", "the {{c1::Élan}}"}), 0, true)
+		if err != nil {
+			t.Fatalf("RenderCard(%q): %v", tag, err)
+		}
+		for side, r := range map[string]Rendered{"question": c.Question, "answer": c.Answer} {
+			if r.Type == nil {
+				t.Errorf("%s %s: no answer box, got %q", tag, side, r.HTML)
+				continue
+			}
+			if r.Type.IgnoreCase != tt.ignoreCase || r.Type.IgnoreAccents != tt.ignoreAccents || r.Type.Expected != tt.want {
+				t.Errorf("%s %s = %+v, want ignoreCase=%v ignoreAccents=%v Expected=%q",
+					tag, side, *r.Type, tt.ignoreCase, tt.ignoreAccents, tt.want)
+			}
+		}
+	}
+}
+
+func TestTypeFilter_ClozeExpected(t *testing.T) {
+	for _, tt := range []struct{ name, value, want string }{
+		{"one part", "the {{c1::answer}} here", "answer"},
+		{"hint left out", "{{c1::answer::a hint}}", "answer"},
+		{"markup stripped", "{{c1::<b>an</b>swer&nbsp;two[sound:a.mp3]}}", "answer two"},
+		{"several parts", "{{c1::one}} and {{c1::two}}", "one, two"},
+		{"same part twice", "{{c1::one}} and {{c1::<i>one</i>}}", "one"},
+		{"repeat among others", "{{c1::a}} {{c1::b}} {{c1::a}}", "a, b, a"},
+		{"other numbers left out", "{{c2::no}} {{c1::yes}} {{c3::no}}", "yes"},
+		{"other number inside", "{{c1::big {{c2::red::hue}} dog}}", "big red dog"},
+		{"inside another number", "{{c2::big {{c1::red}} dog}}", "red"},
+		{"empty part left out", "{{c1::<br>}} {{c1::two}}", "two"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := RenderCard(Template{Qfmt: "{{type:cloze:Text}}", Afmt: "x"}, note(Field{"Text", tt.value}), 0, true)
+			if err != nil {
+				t.Fatalf("RenderCard: %v", err)
+			}
+			if c.Question.Type == nil {
+				t.Fatalf("no answer box, got %q", c.Question.HTML)
+			}
+			if got := c.Question.Type.Expected; got != tt.want {
+				t.Errorf("Expected = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// With no hidden text to type, type:cloze shows nothing rather than a box no answer can satisfy.
+func TestTypeFilter_ClozeWithNothingHidden(t *testing.T) {
+	for _, tt := range []struct {
+		name, value string
+		isCloze     bool
+	}{
+		{"another card's number", "{{c2::no}} plain", true},
+		{"only audio hidden", "{{c1::[sound:a.mp3]}}", true},
+		{"not a cloze note type", "{{c1::no}}", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpl := Template{Qfmt: "Q{{type:cloze:Text}}", Afmt: "{{FrontSide}}A"}
+			c, err := RenderCard(tmpl, note(Field{"Text", tt.value}), 0, tt.isCloze)
+			if err != nil {
+				t.Fatalf("RenderCard: %v", err)
+			}
+			if c.Question.Type != nil || c.Answer.Type != nil {
+				t.Error("asked for an answer")
+			}
+			if c.Question.HTML != "Q" || c.Answer.HTML != "QA" {
+				t.Errorf("question = %q, answer = %q, want Q and QA", c.Question.HTML, c.Answer.HTML)
+			}
+		})
+	}
+}

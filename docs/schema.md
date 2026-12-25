@@ -78,7 +78,11 @@ duplicate-name error and handlers answer 409, never a 500.
 ```sql
 note_types  id, owner_id, name, css, is_cloze, sort_field_idx, anki_id
             -- UNIQUE (owner_id, name)   <- re-import reuses the owner's note type
+            -- sort_field_idx is the fields.ordinal the deck's note list shows
 fields      id, note_type_id, ordinal, name, font, size, is_rtl, sticky
+            -- is_rtl makes the note form's text box right to left; card display is up to the
+            --   template
+            -- font, size and sticky are import/export only: nothing in the UI reads or sets them
 templates   id, note_type_id, ordinal, name, qfmt, afmt, browser_qfmt, browser_afmt
 
 notes       id, guid, owner_id, note_type_id, deck_id, fields jsonb, tags text[],

@@ -114,7 +114,7 @@ type UpdateTemplateContentAndOrdinalParams struct {
 }
 
 // Renames/re-formats AND repositions a kept template in one statement (#89), same reasoning as
-// UpdateFieldNameAndOrdinal -- templates.ordinal is likewise not UNIQUE-constrained.
+// UpdateField -- templates.ordinal is likewise not UNIQUE-constrained.
 func (q *Queries) UpdateTemplateContentAndOrdinal(ctx context.Context, arg UpdateTemplateContentAndOrdinalParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateTemplateContentAndOrdinal,
 		arg.Name,

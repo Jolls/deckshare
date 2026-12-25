@@ -24,11 +24,13 @@
 <form method="post" action="/note-types/{{.NoteType.ID}}/edit">
     <input type="hidden" name="name" value="{{.Name}}">
     <input type="hidden" name="css" value="{{.Css}}">
-    {{range .Fields}}
+    {{range $i, $f := .Fields}}
     <input type="hidden" name="field_id[]" value="{{.ID}}">
     <input type="hidden" name="field_name[]" value="{{.Name}}">
     <input type="hidden" name="field_position[]" value="{{.Ordinal}}">
+    {{if .IsRtl}}<input type="hidden" name="field_rtl" value="{{$i}}">{{end}}
     {{end}}
+    <input type="hidden" name="sort_field" value="{{.SortFieldIdx}}">
     {{range .Templates}}
     <input type="hidden" name="template_id[]" value="{{.ID}}">
     <input type="hidden" name="template_name[]" value="{{.Name}}">
@@ -86,7 +88,7 @@
 
 <fieldset>
     <legend>Fields</legend>
-    {{range .Fields}}<div>{{.Name}}</div>{{end}}
+    {{range .Fields}}<div>{{.Name}}{{if .IsRtl}} · Right-to-left{{end}}{{if eq .Ordinal $.NoteType.SortFieldIdx}} · Sort field{{end}}</div>{{end}}
 </fieldset>
 
 <fieldset>
@@ -117,12 +119,14 @@
 
     <fieldset>
         <legend>Fields</legend>
-        {{range .Fields}}
+        {{range $i, $f := .Fields}}
         <div>
             <input type="hidden" name="field_id[]" value="{{.ID}}">
             <input type="text" name="field_name[]" maxlength="200" value="{{.Name}}" required>
             <label>Position</label>
             <input type="number" name="field_position[]" value="{{.Ordinal}}" min="0">
+            <label><input type="checkbox" name="field_rtl" value="{{$i}}"{{if .IsRtl}} checked{{end}}> Right-to-left</label>
+            <label><input type="radio" name="sort_field" value="{{$i}}"{{if eq .Ordinal $.NoteType.SortFieldIdx}} checked{{end}}> Sort by this field</label>
         </div>
         {{end}}
         <div>
@@ -130,6 +134,8 @@
             <input type="text" name="field_name[]" maxlength="200" placeholder="New field">
             <label>Position</label>
             <input type="number" name="field_position[]" value="{{len .Fields}}" min="0">
+            <label><input type="checkbox" name="field_rtl" value="{{len .Fields}}"> Right-to-left</label>
+            <label><input type="radio" name="sort_field" value="{{len .Fields}}"> Sort by this field</label>
         </div>
     </fieldset>
 

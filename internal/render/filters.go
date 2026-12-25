@@ -33,9 +33,9 @@ func fieldHasContent(value string) bool {
 
 // applyFilters resolves name to a value and applies filters right-to-left over it (§3.3):
 // filters[len-1] (nearest the field name) applies first, filters[0] (outermost) applies last.
-// type: is only legal as the outermost filter (index 0); anywhere else, or combined with
-// type:cloze:/type:nc: (§0.8), it degrades to inert bracketed text rather than failing the
-// whole render (§0.6).
+// type: is only legal as the outermost filter (index 0), followed by any mix of cloze, ci and nc
+// (#342); anywhere else, or with another filter, it degrades to inert bracketed text rather than
+// failing the whole render (§0.6).
 func applyFilters(name string, filters []string, ctx *context) (string, error) {
 	raw, ok := lookupName(name, ctx)
 	if !ok {
@@ -46,10 +46,7 @@ func applyFilters(name string, filters []string, ctx *context) (string, error) {
 	}
 
 	if filters[0] == "type" {
-		if len(filters) == 1 {
-			return typeFilter(name, raw, ctx)
-		}
-		return html.EscapeString("[unsupported: type:" + filters[1] + ":" + name + "]"), nil
+		return typeFilter(name, raw, filters[1:], ctx)
 	}
 	for _, f := range filters {
 		if f == "type" {
@@ -142,16 +139,40 @@ func typeExpected(value string) string {
 // <input>/expected-answer widget into post-sanitisation (typeanswer.go). The token must actually
 // be unguessable -- a caller could otherwise spoof the splice point with field content -- so a
 // rand.Read failure is a hard error, not a silently-degraded placeholder.
-func typeFilter(fieldName, rawValue string, ctx *context) (string, error) {
+//
+// modifiers follow type: in the tag, in any order: ci and nc make the comparison ignore case and
+// accents, cloze asks for the card's hidden cloze text instead of the whole field (#342).
+func typeFilter(fieldName, rawValue string, modifiers []string, ctx *context) (string, error) {
+	ta := &TypeAnswer{Field: fieldName}
+	cloze := false
+	for _, m := range modifiers {
+		switch m {
+		case "ci":
+			ta.IgnoreCase = true
+		case "nc":
+			ta.IgnoreAccents = true
+		case "cloze":
+			cloze = true
+		default:
+			return html.EscapeString("[unsupported: type:" + m + ":" + fieldName + "]"), nil
+		}
+	}
 	if ctx.typeAnswer != nil {
 		return html.EscapeString("[duplicate type: " + fieldName + "]"), nil
 	}
-	expected := typeExpected(rawValue)
+	if cloze {
+		ta.Expected = clozeExpected(rawValue, ctx)
+		if ta.Expected == "" {
+			return "", nil // nothing on this card to type
+		}
+	} else {
+		ta.Expected = typeExpected(rawValue)
+	}
 	var buf [16]byte
 	if _, err := rand.Read(buf[:]); err != nil {
 		return "", fmt.Errorf("render: generating type-answer token: %w", err)
 	}
-	placeholder := "DECKSHARETYPEANSWER" + hex.EncodeToString(buf[:]) + "DECKSHAREEND"
-	ctx.typeAnswer = &TypeAnswer{Field: fieldName, Expected: expected, Placeholder: placeholder}
-	return placeholder, nil
+	ta.Placeholder = "DECKSHARETYPEANSWER" + hex.EncodeToString(buf[:]) + "DECKSHAREEND"
+	ctx.typeAnswer = ta
+	return ta.Placeholder, nil
 }

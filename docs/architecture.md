@@ -681,7 +681,9 @@ each item closes a specific attack, not a generic one:
   working, the more likely outcome if this gets missed). On reveal, `review.js` compares what was
   typed with the expected answer and marks the differences
   ([#226](https://github.com/Jolls/deckshare/issues/226)). That stays in the browser: it sets no
-  rating and is never part of a grade event (CLAUDE.md §2.7).
+  rating and is never part of a grade event (CLAUDE.md §2.7). `{{type:ci:Field}}` ignores case,
+  `{{type:nc:Field}}` ignores accents, and `{{type:cloze:Field}}` asks for the card's hidden cloze
+  text; they combine in any order ([#342](https://github.com/Jolls/deckshare/issues/342)).
 
 **Dark mode (#268, #276).** Cards follow the user's colour scheme: the card containers
 (`#review-stage` on the review and study pages, each note-preview article) carry no `data-theme`
