@@ -7,7 +7,8 @@
     <a href="/notes" role="button" class="outline btn-sm">Browse notes</a>
     <a href="/note-types" role="button" class="outline btn-sm">Note types</a>
     <a href="/import" role="button" class="outline btn-sm">Import</a>
-    {{if .OwnsDeck}}<a href="/decks/export" role="button" class="outline btn-sm" title="One .apkg file with every deck you own and your progress. Decks shared with you are not included.">Export all decks</a>{{end}}
+    {{if .OwnsDeck}}<a href="/decks/export" role="button" class="outline btn-sm" title="One .apkg file with every deck you own and your progress on them.">Export all decks</a>{{end}}
+    {{if .HasShared}}<a href="/decks/export?shared=1" role="button" class="outline btn-sm" title="One .apkg file with every deck you own or that is shared with you, and your own progress on them.">Export with shared decks</a>{{end}}
 </nav>
 
 {{with .Streak}}

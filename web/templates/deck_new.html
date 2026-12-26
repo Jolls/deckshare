@@ -1,7 +1,7 @@
 {{define "content"}}
 <h1>New deck</h1>
 {{template "errorMsg" .Error}}
-<form method="post" action="/decks">
+<form method="post" action="/decks?u={{.User.ID}}">
     <label for="name">Name</label>
     <input type="text" id="name" name="name" value="{{.Name}}" maxlength="200" required>
 

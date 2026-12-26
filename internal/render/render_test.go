@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func note(fields ...Field) Note {
@@ -682,5 +683,149 @@ func TestRenderCard_ClozeInactiveFurigana(t *testing.T) {
 	const want = `<span class="cloze-inactive"><ruby>漢字<rt>かんじ</rt></ruby></span>`
 	if string(c.Answer.HTML) != want {
 		t.Errorf("answer = %q", c.Answer.HTML)
+	}
+}
+
+// renderCloze renders card 1 of a cloze note, with one format for both sides.
+func renderCloze(t *testing.T, format, field string) (question, answer string) {
+	t.Helper()
+	c, err := RenderCard(Template{Qfmt: format, Afmt: format}, note(Field{"Text", field}), 0, true)
+	if err != nil {
+		t.Fatalf("RenderCard: %v", err)
+	}
+	return string(c.Question.HTML), string(c.Answer.HTML)
+}
+
+func TestRenderCard_ClozeActive(t *testing.T) {
+	for _, tc := range []struct{ name, format, field, question, answer string }{
+		{"text filter", "{{text:cloze:Text}}", "a {{c1::<b>b</b>}}", "a [...]", "a b"},
+		{"hint is escaped", "{{cloze:Text}}", `{{c1::a::<i>"x" & y}}`,
+			`<span class="cloze">[&lt;i&gt;&#34;x&#34; &amp; y]</span>`, `<span class="cloze">a</span>`},
+		{"around a tag", "{{cloze:Text}}", "{{c1::<b>x</b>}}", `<span class="cloze">[...]</span>`, `<span class="cloze"><b>x</b></span>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q, a := renderCloze(t, tc.format, tc.field)
+			if q != tc.question {
+				t.Errorf("question = %q, want %q", q, tc.question)
+			}
+			if a != tc.answer {
+				t.Errorf("answer = %q, want %q", a, tc.answer)
+			}
+		})
+	}
+}
+
+// A span written into an attribute would close it (#357). The attribute gets the text alone.
+func TestRenderCard_ClozeActiveInAttribute(t *testing.T) {
+	for _, tc := range []struct{ name, format, field, question, answer string }{
+		{"href", "{{cloze:Text}}", `<a href="https://e.com/{{c1::secret}}">l</a>`, `href="https://e.com/[...]"`, `href="https://e.com/secret"`},
+		{"alt", "{{cloze:Text}}", `<img src="x.jpg" alt="{{c1::secret}}">`, `alt="[...]"`, `alt="secret"`},
+		{"alt with a hint", "{{cloze:Text}}", `<img src="x.jpg" alt="{{c1::secret::a &quot;hint&quot;}}">`, `alt="[a &amp;`, `alt="secret"`},
+		{"template attribute", `<a href="https://e.com/{{cloze:Text}}">l</a>`, `{{c1::secret}}`, `href="https://e.com/[...]"`, `href="https://e.com/secret"`},
+		{"nested", "{{cloze:Text}}", `<img src="x.jpg" alt="{{c1::a {{c2::secret}}}}">`, `alt="[...]"`, `alt="a secret"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q, a := renderCloze(t, tc.format, tc.field)
+			if !strings.Contains(q, tc.question) || strings.Contains(q, "secret") {
+				t.Errorf("question = %q, want %q and nothing hidden", q, tc.question)
+			}
+			if !strings.Contains(a, tc.answer) {
+				t.Errorf("answer = %q, want %q", a, tc.answer)
+			}
+			if strings.Contains(q+a, "cloze") {
+				t.Errorf("question = %q, answer = %q, want no span", q, a)
+			}
+		})
+	}
+}
+
+func TestRenderCard_ClozeActiveFurigana(t *testing.T) {
+	const ruby = "<ruby>漢字<rt>かんじ</rt></ruby>"
+	for _, tc := range []struct{ name, field, question, answer string }{
+		{"base and reading", "{{c1::漢字[かんじ]}}", `<span class="cloze">[...]</span>`, `<span class="cloze">` + ruby + `</span>`},
+		{"base only", "{{c1::漢字}}[かんじ]", `<span class="cloze">[...]</span>[かんじ]`, `<span class="cloze">` + ruby + `</span>`},
+		{"reading only", "漢字{{c1::[かんじ]}}", `漢字<span class="cloze">[...]</span>`, `<span class="cloze">` + ruby + `</span>`},
+		{"after text", "東京{{c1::x}}", `東京<span class="cloze">[...]</span>`, `東京<span class="cloze">x</span>`},
+		{"before another", "{{c1::x}} {{c2::漢字[かんじ]}}", `<span class="cloze">[...]</span> <span class="cloze-inactive">` + ruby + `</span>`,
+			`<span class="cloze">x</span> <span class="cloze-inactive">` + ruby + `</span>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q, a := renderCloze(t, "{{furigana:cloze:Text}}", tc.field)
+			if q != tc.question {
+				t.Errorf("question = %q, want %q", q, tc.question)
+			}
+			if a != tc.answer {
+				t.Errorf("answer = %q, want %q", a, tc.answer)
+			}
+		})
+	}
+}
+
+// "x<y" starts a tag as far as a browser is concerned, and would hide everything up to the next ">",
+// cloze included.
+func TestRenderCard_ClozeStrayAngleBracket(t *testing.T) {
+	for _, tc := range []struct{ name, field, question, answer string }{
+		{"inside", "if {{c1::x<y}} then <b>swap</b>", `if <span class="cloze">[...]</span> then <b>swap</b>`,
+			`if <span class="cloze">x&lt;y</span> then <b>swap</b>`},
+		{"inside, no tag after", "if {{c1::x<y}} then swap", `if <span class="cloze">[...]</span> then swap`,
+			`if <span class="cloze">x&lt;y</span> then swap`},
+		{"inside an inactive one", "if {{c2::x<y}} then <b>swap</b>", `if <span class="cloze-inactive">x&lt;y</span> then <b>swap</b>`,
+			`if <span class="cloze-inactive">x&lt;y</span> then <b>swap</b>`},
+		{"inside a nested one", "{{c1::if {{c2::x<y}}}} then swap", `<span class="cloze">[...]</span> then swap`,
+			`<span class="cloze">if <span class="cloze-inactive">x&lt;y</span></span> then swap`},
+		{"twice", "{{c1::x<y}} {{c1::y<z}} end", `<span class="cloze">[...]</span> <span class="cloze">[...]</span> end`,
+			`<span class="cloze">x&lt;y</span> <span class="cloze">y&lt;z</span> end`},
+		{"before", "if a<b then {{c1::c}} and more", `if a&lt;b then <span class="cloze">[...]</span> and more`,
+			`if a&lt;b then <span class="cloze">c</span> and more`},
+		{"before, tag after", "if a<b then {{c1::c}}<br>more", `if a&lt;b then <span class="cloze">[...]</span><br>more`,
+			`if a&lt;b then <span class="cloze">c</span><br>more`},
+		{"between < and >", "a<b then {{c1::c}} > d", `a&lt;b then <span class="cloze">[...]</span> &gt; d`,
+			`a&lt;b then <span class="cloze">c</span> &gt; d`},
+		{"before, with an apostrophe", "a<b isn't {{c1::c}}<br>it's", `a&lt;b isn&#39;t <span class="cloze">[...]</span><br>it&#39;s`,
+			`a&lt;b isn&#39;t <span class="cloze">c</span><br>it&#39;s`},
+		{"after an =", "i<n and x={{c1::5}}, so n>2", `i&lt;n and x=<span class="cloze">[...]</span>, so n&gt;2`,
+			`i&lt;n and x=<span class="cloze">5</span>, so n&gt;2`},
+		{"after a tag's letter and an =", "if a<b and c={{c1::5}} then x->y", `if a&lt;b and c=<span class="cloze">[...]</span> then x-&gt;y`,
+			`if a&lt;b and c=<span class="cloze">5</span> then x-&gt;y`},
+		{"real tag, words without quotes", "<img src=x.jpg alt={{c2::the heart}}>", `<img src="x.jpg" alt="the">`, `<img src="x.jpg" alt="the">`},
+		{"real tag, around an attribute", `<img {{c2::src="x.jpg"}}>`, `<img src="x.jpg">`, `<img src="x.jpg">`},
+		{"closing tag's name", "</{{c1::div}}> ends it", `&lt;/<span class="cloze">[...]</span>&gt; ends it`,
+			`&lt;/<span class="cloze">div</span>&gt; ends it`},
+		{"at the end of a cloze", "{{c1::a</}}b", `<span class="cloze">[...]</span>b`, `<span class="cloze">a&lt;/</span>b`},
+		{"in a comment", "a<!-- {{c1::b}} -->c", "ac", "ac"},
+		{"in an attribute", `<img src="x.jpg" alt="a<b {{c1::c}}">`, `<img src="x.jpg" alt="a&lt;b [...]">`, `<img src="x.jpg" alt="a&lt;b c">`},
+		{"attribute without quotes", `<img src=x.jpg alt={{c1::c}}>`, `<img src="x.jpg" alt="[...]">`, `<img src="x.jpg" alt="c">`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q, a := renderCloze(t, "{{cloze:Text}}", tc.field)
+			if q != tc.question {
+				t.Errorf("question = %q, want %q", q, tc.question)
+			}
+			if a != tc.answer {
+				t.Errorf("answer = %q, want %q", a, tc.answer)
+			}
+		})
+	}
+}
+
+// The field's quotes end the template's attribute early. It is still a link.
+func TestRenderCard_ClozeQuotesInTemplateAttribute(t *testing.T) {
+	q, a := renderCloze(t, `<a href="https://e.com/?q={{cloze:Text}}">look up</a>`, `say "hi" to {{c1::Bob}}`)
+	for _, side := range []string{q, a} {
+		if !strings.HasPrefix(side, `<a href="https://e.com/?q=say`) || !strings.HasSuffix(side, "look up</a>") || strings.Contains(side, "&lt;") {
+			t.Errorf("side = %q, want a link", side)
+		}
+	}
+}
+
+// A shared deck's field is somebody else's text, so a long one must not take quadratic time.
+func TestMarkClozes_ManyStrayAngleBrackets(t *testing.T) {
+	stray := strings.Repeat("<x "+activeOpen+"a"+activeClose, 100_000)
+	for _, fragment := range []string{stray, stray + ">", strings.Repeat(`<x a="`+activeOpen+`" `, 100_000)} {
+		start := time.Now()
+		markClozes(fragment)
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("took %v", d)
+		}
 	}
 }

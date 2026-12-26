@@ -19,6 +19,12 @@ contract for `POST /api/reviews/batch` is pinned down there in full and is not r
   actions get their own POST path rather than a method override: `POST /x/{id}/edit`,
   `POST /x/{id}/delete`.
 - **Auth**: every route requires a valid session unless marked **public**.
+- **Every POST form names the account that opened it**, as `?u=<user id>` on its `action` or
+  `formaction`; the reviewer's requests do too. `internal/http/account_guard.go` answers **409** with
+  nothing written when a POST's `u` is not the signed-in account: a page for a browser form, JSON for
+  a script (architecture.md §6, [#358](https://github.com/Jolls/deckshare/issues/358)). The forms that
+  must work from a stale page leave it out: `/login`, `/signup`, `/reset-password`, `/logout`,
+  `/logout/all`, `/accounts/switch`, `/accounts/remove`.
 - **Permission** lists the `deck_access` flag(s) the query layer must check (CLAUDE.md §9) —
   never a handler-level guard alone. `deck_access` grants seven independent booleans per
   `(user_id, deck_id)` — `can_view`, `can_study`, `can_edit_content`, `can_edit_settings`,
@@ -221,7 +227,7 @@ A student flags a card mid-review with a text comment; the deck owner (or anyone
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| POST | `/decks/{id}/cards/flags` | `can_view`, `can_study` | Create/replace the caller's open flag on one card. `cardId` rides as a form field, not a path segment — the reviewer only knows the current card client-side at request time (`#review-stage`'s dataset). Resubmitting while a flag is still open replaces the comment rather than creating a second row. Answers an htmx fragment ("Flagged ✓"), never a redirect — this is called from inside the reviewer and must not navigate the page away mid-session. 409 with nothing written when `?u=` names another account (#179) |
+| POST | `/decks/{id}/cards/flags` | `can_view`, `can_study` | Create/replace the caller's open flag on one card. `cardId` rides as a form field, not a path segment — the reviewer only knows the current card client-side at request time (`#review-stage`'s dataset). Resubmitting while a flag is still open replaces the comment rather than creating a second row. Answers an htmx fragment ("Flagged ✓"), never a redirect — this is called from inside the reviewer and must not navigate the page away mid-session. |
 | GET | `/decks/{id}/flags` | `can_view_flags` | List flags for the deck, `?status=open\|resolved` (default `open`) |
 | POST | `/decks/{id}/flags/{flagId}/resolve` | `can_view_flags` | Mark one flag resolved |
 
@@ -258,9 +264,9 @@ report against the right deck (#330).
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
 | GET | `/import` | session | Upload form |
-| POST | `/import` | session | Upload `.apkg`; synchronous `read → IR → db`, redirects to the resulting deck. Idempotent on `(owner_id, guid)` (§7, invariant §2.2). 409 with nothing written when `?u=` names another account (#179) |
+| POST | `/import` | session | Upload `.apkg`; synchronous `read → IR → db`, redirects to the resulting deck. Idempotent on `(owner_id, guid)` (§7, invariant §2.2). |
 | GET | `/decks/{id}/export` | `can_view` | Stream a `.apkg` (`db → IR → write`, `Content-Disposition: attachment`) — a read of the deck's content, not an edit. Includes the images and audio the deck's notes and note types use (#354). Scoped to the one deck (subdecks are separate decks and are not followed) and to the **caller's own** progress — a collaborator exports the deck's content with their own `user_card_state`, never the owner's |
-| GET | `/decks/export` | session | One `.apkg` with every deck the caller **owns** and their own progress ([#84](https://github.com/Jolls/deckshare/issues/84)); decks shared with them are left out ([#355](https://github.com/Jolls/deckshare/issues/355)). Redirects to `/decks` if they own none. `422` if two decks use different files of one name and a reference can't be renamed (apkg-format.md, "Export") |
+| GET | `/decks/export` | session | One `.apkg` with every deck the caller **owns** and their own progress ([#84](https://github.com/Jolls/deckshare/issues/84)). `?shared=1` also includes every deck shared with them (`can_view`), still with only their own progress ([#355](https://github.com/Jolls/deckshare/issues/355)). Redirects to `/decks` if there is nothing to export. `422` if two decks use different files of one name and a reference can't be renamed (apkg-format.md, "Export") |
 
 Synchronous upload is a Simplicity First choice for MVP — no job queue. Revisit if a large
 collection makes the request time out; nothing here blocks adding an async path later.
@@ -278,7 +284,7 @@ unfinished at once; past that it answers the same `503`.
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
 | GET | `/import/ai` | session | No `deck_id`/`note_type_id` query params: pick a deck + note type. Both present (and owned): show the generated prompt for that note type |
-| POST | `/import/ai` | session | Parse the pasted NDJSON reply (`internal/textimport.Parse`); on any parse, field-validation or tag-limit error, re-render the prompt step with every line's error and nothing written. The words of a tag are joined with underscores, since tags are space-separated everywhere else ([#349](https://github.com/Jolls/deckshare/issues/349)). Otherwise create all notes + cards in one transaction (`notes.go`'s `validateNoteFields`/`desiredCards`/`randomGuid`/`db.CreateNotesWithCards`, no `internal/apkg` involvement) and redirect to the deck. 409 with nothing written when `?u=` names another account (#179) |
+| POST | `/import/ai` | session | Parse the pasted NDJSON reply (`internal/textimport.Parse`); on any parse, field-validation or tag-limit error, re-render the prompt step with every line's error and nothing written. The words of a tag are joined with underscores, since tags are space-separated everywhere else ([#349](https://github.com/Jolls/deckshare/issues/349)). Otherwise create all notes + cards in one transaction (`notes.go`'s `validateNoteFields`/`desiredCards`/`randomGuid`/`db.CreateNotesWithCards`, no `internal/apkg` involvement) and redirect to the deck. |
 
 No API key, no model call from DeckShare itself (architecture.md §11) — the user runs the generated
 prompt through whatever AI they already have and pastes the reply back in. All-or-nothing per

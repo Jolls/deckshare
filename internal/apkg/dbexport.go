@@ -46,6 +46,16 @@ func ExportOwned(ctx context.Context, tx db.DBTX, callerID pgtype.UUID, now time
 	return exportDecks(ctx, tx, decks, callerID, now, blobs)
 }
 
+// ExportViewable is ExportOwned plus every deck shared with callerID (#355). A shared deck comes with
+// callerID's own progress on it, as in Export.
+func ExportViewable(ctx context.Context, tx db.DBTX, callerID pgtype.UUID, now time.Time, blobs *media.Store) (*IrCollection, error) {
+	decks, err := db.New(tx).ListViewableDecksForExport(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("apkg: listing decks for export: %w", err)
+	}
+	return exportDecks(ctx, tx, decks, callerID, now, blobs)
+}
+
 func exportDecks(ctx context.Context, tx db.DBTX, deckRows []db.Deck, callerID pgtype.UUID, now time.Time, blobs *media.Store) (*IrCollection, error) {
 	q := db.New(tx)
 	deckIDs := make([]pgtype.UUID, len(deckRows))
@@ -93,6 +103,7 @@ func exportDecks(ctx context.Context, tx db.DBTX, deckRows []db.Deck, callerID p
 		deckAnkiID[d.ID] = deckAnkiIDs[i]
 		decks[i] = IrDeck{AnkiID: deckAnkiIDs[i], Name: d.Name, Description: d.Description}
 	}
+	uniqueDeckNames(decks, deckRows)
 
 	noteTypeIDs := uniqueAnkiIDs(noteTypeRows, func(nt db.NoteType) (pgtype.Int8, int64) { return nt.AnkiID, uuidFallbackID(nt.ID) })
 	noteTypeAnkiID := make(map[pgtype.UUID]int64, len(noteTypeRows))
@@ -130,6 +141,10 @@ func exportDecks(ctx context.Context, tx db.DBTX, deckRows []db.Deck, callerID p
 	noteAnkiID := make(map[pgtype.UUID]int64, len(noteRows))
 	notes := make([]IrNote, 0, len(noteRows))
 	guids := make(map[string]bool, len(noteRows))
+	rowGuids := make(map[string]bool, len(noteRows))
+	for _, n := range noteRows {
+		rowGuids[n.Guid] = true
+	}
 	for i, n := range noteRows {
 		id := noteIDs[i]
 		noteAnkiID[n.ID] = id
@@ -138,10 +153,14 @@ func exportDecks(ctx context.Context, tx db.DBTX, deckRows []db.Deck, callerID p
 			return nil, fmt.Errorf("apkg: decoding fields of note %q: %w", n.Guid, err)
 		}
 		// Guids are unique per owner, and a deck can hold cards of a collaborator's note. Two notes
-		// with one guid would be merged by the next import.
+		// with one guid would be merged by the next import. The new one can be taken too, by a note the
+		// caller got by importing an earlier export.
 		guid := n.Guid
 		if guids[guid] {
 			guid = n.ID.String()
+			for k := 2; rowGuids[guid]; k++ {
+				guid = fmt.Sprintf("%s-%d", n.ID, k)
+			}
 		}
 		guids[guid] = true
 		notes = append(notes, IrNote{
@@ -244,6 +263,49 @@ func exportDecks(ctx context.Context, tx db.DBTX, deckRows []db.Deck, callerID p
 	}
 	uniqueNoteTypeNames(col.NoteTypes, foreign, owned)
 	return col, nil
+}
+
+// uniqueDeckNames numbers a deck name that two owners both use, since an import matches decks by name:
+// "Spanish", "Spanish (2)" (#355). rows are the decks' own. The number goes on the top-level name, and
+// on all of that owner's decks under it, so subdecks stay with their parent. Names compare without case, as
+// Anki's do (anki-schema.md).
+func uniqueDeckNames(decks []IrDeck, rows []db.Deck) {
+	type group struct {
+		owner pgtype.UUID
+		top   string // lowercase
+	}
+	var groups []group
+	members := make(map[group][]int, len(decks))
+	tops := make(map[string]bool, len(decks))
+	for i, d := range decks {
+		top, _, _ := strings.Cut(strings.ToLower(d.Name), "::")
+		g := group{rows[i].OwnerID, top}
+		if members[g] == nil {
+			groups = append(groups, g)
+		}
+		members[g] = append(members[g], i)
+		tops[top] = true
+	}
+	taken := make(map[string]bool, len(decks))
+	for _, g := range groups {
+		if slices.ContainsFunc(members[g], func(i int) bool { return taken[strings.ToLower(decks[i].Name)] }) {
+			suffix := " (2)"
+			for n := 3; tops[g.top+suffix]; n++ {
+				suffix = fmt.Sprintf(" (%d)", n)
+			}
+			tops[g.top+suffix] = true
+			for _, i := range members[g] {
+				top, sub, isSub := strings.Cut(decks[i].Name, "::")
+				decks[i].Name = top + suffix
+				if isSub {
+					decks[i].Name += "::" + sub
+				}
+			}
+		}
+		for _, i := range members[g] {
+			taken[strings.ToLower(decks[i].Name)] = true
+		}
+	}
 }
 
 // uniqueNoteTypeNames numbers a name that would make an import merge two note types, since it matches them

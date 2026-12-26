@@ -21,7 +21,7 @@
    {{.Preview.AddedCardEstimate}} new card(s), starting fresh.</p>
 {{end}}
 
-<form method="post" action="/note-types/{{.NoteType.ID}}/edit">
+<form method="post" action="/note-types/{{.NoteType.ID}}/edit?u={{.User.ID}}">
     <input type="hidden" name="name" value="{{.Name}}">
     <input type="hidden" name="css" value="{{.Css}}">
     {{range $i, $f := .Fields}}
@@ -44,7 +44,7 @@
 <p><a href="/note-types/{{.NoteType.ID}}/edit">Cancel</a></p>
 {{else if .IsNew}}
 <h1>New note type</h1>
-<form method="post" action="/note-types">
+<form method="post" action="/note-types?u={{.User.ID}}">
     <label for="name">Name</label>
     <input type="text" id="name" name="name" maxlength="200" required>
 
@@ -105,7 +105,7 @@
 </fieldset>
 {{else}}
 <h1>Edit note type</h1>
-<form method="post" action="/note-types/{{.NoteType.ID}}/edit">
+<form method="post" action="/note-types/{{.NoteType.ID}}/edit?u={{.User.ID}}">
     <label for="name">Name</label>
     <input type="text" id="name" name="name" value="{{.NoteType.Name}}" maxlength="200" required>
 

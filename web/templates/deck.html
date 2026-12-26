@@ -45,14 +45,14 @@
                 <td>
                     {{if $.Deck.CanEditContent}}
                     <a href="/notes/{{.ID}}/edit">Edit</a>
-                    <form method="post" action="/notes/{{.ID}}/delete" style="display:inline">
+                    <form method="post" action="/notes/{{.ID}}/delete?u={{$.User.ID}}" style="display:inline">
                         <button type="submit" x-data @click="confirm('Delete this note?') || $event.preventDefault()">Delete</button>
                     </form>
                     {{end}}
                     {{if $.Deck.CanStudy}}
                     <!-- Suspend (#223) hidden pending re-evaluation of its UX -- route stays live,
                          re-enabling is just removing `hidden`. -->
-                    <form method="post" action="/decks/{{$.Deck.ID}}/notes/{{.ID}}/suspend-cards" style="display:inline" hidden>
+                    <form method="post" action="/decks/{{$.Deck.ID}}/notes/{{.ID}}/suspend-cards?u={{$.User.ID}}" style="display:inline" hidden>
                         <button type="submit" class="outline btn-sm"
                                 title="{{if .AllSuspended}}Unsuspend this note's cards so they return to your queue{{else}}Suspend this note's cards: hide them from your queue until you unsuspend them{{end}}">{{if .AllSuspended}}Unsuspend{{else}}Suspend{{end}}</button>
                     </form>
@@ -75,11 +75,11 @@
         <input type="hidden" name="notesCursor" value="{{.NotesCursor}}">
         <span data-bulk-count>0</span> selected
         <input type="text" name="tags" placeholder="tag1 tag2" aria-label="Tags to add or remove">
-        <button type="submit" formaction="/decks/{{.Deck.ID}}/notes/bulk-tag-add" class="outline btn-sm" x-data @click="confirm('Add these tags to the selected notes?') || $event.preventDefault()">Add tags</button>
-        <button type="submit" formaction="/decks/{{.Deck.ID}}/notes/bulk-tag-remove" class="outline btn-sm" x-data @click="confirm('Remove these tags from the selected notes?') || $event.preventDefault()">Remove tags</button>
-        <button type="submit" formaction="/decks/{{.Deck.ID}}/notes/bulk-delete" class="outline btn-sm" x-data @click="confirm('Delete the selected notes?') || $event.preventDefault()">Delete selected</button>
+        <button type="submit" formaction="/decks/{{.Deck.ID}}/notes/bulk-tag-add?u={{.User.ID}}" class="outline btn-sm" x-data @click="confirm('Add these tags to the selected notes?') || $event.preventDefault()">Add tags</button>
+        <button type="submit" formaction="/decks/{{.Deck.ID}}/notes/bulk-tag-remove?u={{.User.ID}}" class="outline btn-sm" x-data @click="confirm('Remove these tags from the selected notes?') || $event.preventDefault()">Remove tags</button>
+        <button type="submit" formaction="/decks/{{.Deck.ID}}/notes/bulk-delete?u={{.User.ID}}" class="outline btn-sm" x-data @click="confirm('Delete the selected notes?') || $event.preventDefault()">Delete selected</button>
         <input type="number" name="release_day" min="0" max="999" step="1" placeholder="Lesson" aria-label="Lesson to assign the selected notes to">
-        <button type="submit" formaction="/decks/{{.Deck.ID}}/notes/bulk-release-day" class="outline btn-sm" x-data @click="confirm('Assign the selected notes to this lesson? Leave the box blank to unassign them.') || $event.preventDefault()">Set lesson</button>
+        <button type="submit" formaction="/decks/{{.Deck.ID}}/notes/bulk-release-day?u={{.User.ID}}" class="outline btn-sm" x-data @click="confirm('Assign the selected notes to this lesson? Leave the box blank to unassign them.') || $event.preventDefault()">Set lesson</button>
     </form>
     {{end}}
     </div>
@@ -121,7 +121,7 @@
 
 <details>
     <summary>Retention target</summary>
-    <form method="post" action="/decks/{{.Deck.ID}}/settings/fsrs">
+    <form method="post" action="/decks/{{.Deck.ID}}/settings/fsrs?u={{.User.ID}}">
         <label for="desired_retention">Desired retention for this deck</label>
         <input type="number" id="desired_retention" name="desired_retention" min="0" max="1" step="0.01" value="{{.DesiredRetention}}" required>
 

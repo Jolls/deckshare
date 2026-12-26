@@ -12,7 +12,7 @@ import (
 var htmlTagRe = regexp.MustCompile(`<[^>]*>`)
 
 func stripHTMLTags(s string) string {
-	return htmlTagRe.ReplaceAllString(stripInactive.Replace(s), "")
+	return htmlTagRe.ReplaceAllString(stripMarks.Replace(s), "")
 }
 
 // imgSrcRe extracts an <img>'s src so fieldHasContent can see it as text. [sound:file.mp3]
@@ -66,11 +66,11 @@ func applyFilter(fieldName, filterName, value string, ctx *context) string {
 	case "text":
 		return textFilter(value)
 	case "furigana":
-		return furiganaFilter(value, furiganaFull)
+		return furiganaFilter(value, furiganaFull, ctx)
 	case "kanji":
-		return furiganaFilter(value, furiganaKanjiOnly)
+		return furiganaFilter(value, furiganaKanjiOnly, ctx)
 	case "kana":
-		return furiganaFilter(value, furiganaKanaOnly)
+		return furiganaFilter(value, furiganaKanaOnly, ctx)
 	case "hint":
 		return hintFilter(fieldName, value)
 	case "cloze":
@@ -102,9 +102,12 @@ const (
 // furiganaRe matches Anki's "base[reading]" furigana notation.
 var furiganaRe = regexp.MustCompile(`([^\s\[\]]+)\[([^\]]+)\]`)
 
-func furiganaFilter(value string, mode furiganaMode) string {
+func furiganaFilter(value string, mode furiganaMode, ctx *context) string {
 	return furiganaRe.ReplaceAllStringFunc(value, func(m string) string {
-		sub := furiganaRe.FindStringSubmatch(stripInactive.Replace(m))
+		if ctx.isQuestionSide && strings.Contains(m, activeOpen+"[") {
+			return m // "[...]" is the cloze's blank, not a reading
+		}
+		sub := furiganaRe.FindStringSubmatch(stripMarks.Replace(m))
 		if sub == nil {
 			return m // only cloze marks before the "["
 		}
@@ -119,8 +122,18 @@ func furiganaFilter(value string, mode furiganaMode) string {
 			ruby = "<ruby>" + base + "<rt>" + reading + "</rt></ruby>"
 		}
 		// Cloze marks caught in the match go outside the ruby, so a span never splits it.
-		return strings.Repeat(inactiveOpen, strings.Count(m, inactiveOpen)) + ruby +
-			strings.Repeat(inactiveClose, strings.Count(m, inactiveClose))
+		rest := strings.TrimLeft(m, clozeMarks)
+		var before, after strings.Builder
+		before.WriteString(m[:len(m)-len(rest)])
+		for _, r := range rest {
+			switch mark := string(r); mark {
+			case inactiveOpen, activeOpen:
+				before.WriteString(mark)
+			case inactiveClose, activeClose:
+				after.WriteString(mark)
+			}
+		}
+		return before.String() + ruby + after.String()
 	})
 }
 

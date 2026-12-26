@@ -58,10 +58,10 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 
 // registerExportRoutes wires GET /decks/{id}/export (docs/routes.md): one deck's content plus the
 // CALLER's own progress on it, serialised db -> IR -> .apkg and sent as a download; and
-// GET /decks/export, the same for every deck the caller owns (#84). can_view, not can_edit_* --
-// exporting reads the deck, it does not change it. Authorisation is enforced inside apkg's queries
-// (export.sql's deck_access joins, CLAUDE.md §9); no access surfaces here as a wrapped
-// pgx.ErrNoRows and collapses to 404, the same as every other deck route.
+// GET /decks/export, the same for every deck the caller owns (#84), or with ?shared=1 every deck they can
+// view (#355). can_view, not can_edit_* -- exporting reads the deck, it does not change it.
+// Authorisation is enforced inside apkg's queries (export.sql's deck_access joins, CLAUDE.md §9); no
+// access surfaces here as a wrapped pgx.ErrNoRows and collapses to 404, the same as every other deck route.
 func registerExportRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]*template.Template, blobs *media.Store, now func() time.Time, slots chan struct{}) {
 	downloads := make(chan struct{}, maxDownloads)
 	mux.Handle("GET /decks/{id}/export", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,19 +95,25 @@ func registerExportRoutes(mux *http.ServeMux, store db.Beginner, pages map[strin
 			return
 		}
 		defer endDownload()
+		export, name := apkg.ExportOwned, "all-decks.apkg"
+		tooBigHint := " Export your decks one at a time from their own pages instead."
+		if r.URL.Query().Get("shared") == "1" {
+			export, name = apkg.ExportViewable, "all-decks-with-shared.apkg"
+			tooBigHint = " Export all decks without the shared ones, or export decks one at a time from their own pages."
+		}
 		var pkg *packageFile
 		withSlot(w, slots, func() {
 			col, ok := readExport(w, r, store, pages, func(ctx context.Context, tx db.DBTX) (*apkg.IrCollection, error) {
-				return apkg.ExportOwned(ctx, tx, user.ID, now(), blobs)
+				return export(ctx, tx, user.ID, now(), blobs)
 			})
 			if !ok {
 				return
 			}
-			if len(col.Decks) == 0 { // the button is hidden, so only a typed or stale URL gets here
+			if len(col.Decks) == 0 { // the buttons are hidden, so only a typed or stale URL gets here
 				http.Redirect(w, r, "/decks", http.StatusSeeOther)
 				return
 			}
-			pkg = buildPackage(w, r, col, "all-decks.apkg", maxExportBytes, " Export your decks one at a time from their own pages instead.")
+			pkg = buildPackage(w, r, col, name, maxExportBytes, tooBigHint)
 		})
 		sendPackage(w, r, pkg)
 	})))
@@ -129,7 +135,7 @@ func readExport(w http.ResponseWriter, r *http.Request, store db.Beginner, pages
 	})
 	var clash *apkg.MediaClashError
 	if errors.As(err, &clash) {
-		http.Error(w, fmt.Sprintf("Two of your decks use different files named %q, and one of them can't be renamed. Export those decks one at a time from their own pages instead.", clash.Name),
+		http.Error(w, fmt.Sprintf("Two of these decks use different files named %q, and one of them can't be renamed. Export those decks one at a time from their own pages instead.", clash.Name),
 			http.StatusUnprocessableEntity)
 		return nil, false
 	}

@@ -18,7 +18,8 @@ import (
 // response including the ones auth rejects (security.go). requestLog wraps outermost of all so
 // every request is logged, including ones auth or securityHeaders rejects (logging.go).
 // trustedProxy is the raw TRUSTED_PROXY env value; empty means the rate-limit key is
-// r.RemoteAddr only and X-Forwarded-For is never read.
+// r.RemoteAddr only and X-Forwarded-For is never read. refuseOtherAccount sits inside auth, which
+// supplies the user it compares (account_guard.go).
 func NewHandler(pool *pgxpool.Pool, a *auth.Service, blobs *media.Store, trustedProxy string) (http.Handler, error) {
 	pages, err := parseTemplates()
 	if err != nil {
@@ -56,7 +57,7 @@ func NewHandler(pool *pgxpool.Pool, a *auth.Service, blobs *media.Store, trusted
 	registerImportRoutes(mux, pool, pages, blobs, time.Now, packageSlots)
 	registerExportRoutes(mux, pool, pages, blobs, time.Now, packageSlots)
 	registerAIImportRoutes(mux, pool, pages)
-	return requestLog(securityHeaders(a.Middleware(captureUser(mux)))), nil
+	return requestLog(securityHeaders(a.Middleware(captureUser(refuseOtherAccount(pages, mux))))), nil
 }
 
 func healthHandler(pool *pgxpool.Pool) http.HandlerFunc {

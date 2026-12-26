@@ -111,7 +111,8 @@ numbers are now verified against a real export ([#61](https://github.com/Jolls/d
 but the writer stays schema-11-only by design (every Anki version can read it, so there is no
 compatibility reason to emit schema 18). `Export`
 (db -> IR) and `Write`/`WriteFile` (IR -> `.apkg`) mirror `Import`/`Read` in reverse, for one deck
-or for every deck the caller owns ([#84](https://github.com/Jolls/deckshare/issues/84)): each row
+or for every deck the caller owns ([#84](https://github.com/Jolls/deckshare/issues/84)), with or without
+the ones shared with them ([#355](https://github.com/Jolls/deckshare/issues/355)): each row
 keeps its original `anki_id` when one was imported and no earlier row in the package has it, and
 otherwise takes the first free id counting up from its own creation or review time in milliseconds,
 or from a fold of its UUID when no timestamp column exists
@@ -537,7 +538,10 @@ absence. It is a staleness check, not an authorisation input — a mismatch can 
 and a match grants exactly what the session already granted, which is why it does not bend §2.7.
 It is deliberately a query parameter rather than a body field (the batch body is fixed by
 CLAUDE.md §10.1) or a header (`navigator.sendBeacon` cannot set headers).
-The reviewer's refill, its `cards/state` and `cards/flags` POSTs, and both import forms carry `u` too (#179).
+Every other POST that writes carries `u` too, on the form's address (#358). One middleware,
+`refuseOtherAccount` (`internal/http/account_guard.go`), checks them all, and `TestPostFormsNameTheirAccount`
+fails for a form without it. The exceptions are the sign-in, sign-out and account-switch forms, which must
+work from a stale page. The reviewer's refill, a GET, does its own check (#179).
 
 Being the only fields read doesn't make them trusted as sent. Parsing them strictly (reject a
 malformed event rather than coercing it) is necessary but not sufficient — `reviewedAt` in
@@ -652,9 +656,9 @@ field name on close. Cloze rendering has a rule easy to get half-right: the acti
 (the card's ordinal) blanks to `[...]` or `[hint]` on the front and reveals highlighted on the
 back, but *every other* cloze number in the field reveals its text on **both** sides, wrapped in
 `<span class="cloze-inactive">` on cloze note types (at any depth) — dropping the "other numbers"
-case makes a multi-cloze note's non-active clozes vanish instead of showing as context. The
-wrapping is done on the assembled side before sanitising, so a cloze inside an HTML attribute
-(a link address) stays bare text. `app.css` gives the class a dotted underline on the answer
+case makes a multi-cloze note's non-active clozes vanish instead of showing as context. Both
+kinds are wrapped on the assembled side before sanitising, so a cloze inside an HTML attribute
+(a link address) stays bare text ([#357](https://github.com/Jolls/deckshare/issues/357)). `app.css` gives the class a dotted underline on the answer
 side only, at zero specificity, so note-type CSS overrides it (§20,
 [#257](https://github.com/Jolls/deckshare/issues/257)).
 
@@ -752,7 +756,8 @@ adjacent ones, without reaching into the classroom layer:
 - **Desktop Anki migration, made faithful.** `.apkg`/`.colpkg` import already lands a collection
   intact; two known fidelity gaps remain open (desired retention and new-card queue order both
   silently diverge from the source collection on import), and the way back out is one
-  `.apkg` of every deck you own ([#84](https://github.com/Jolls/deckshare/issues/84)), not a `.colpkg`,
+  `.apkg` of every deck you own ([#84](https://github.com/Jolls/deckshare/issues/84)), plus the ones shared
+  with you if you choose ([#355](https://github.com/Jolls/deckshare/issues/355)), not a `.colpkg`,
   which is expected to replace the whole collection on import.
 - **LLM-generated cards**, in the shape the "Explicitly not doing" bullet below already commits
   to: a documented paste-in text format, not an API integration.

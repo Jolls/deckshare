@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.42] - 2026-12-25
+## [0.3.43] - 2026-12-26
 
 ### New features
 - Other clozes marked: On the answer side of a cloze card, the words tested by the note's other
@@ -39,6 +39,8 @@ continue on indented lines). The section's version must also appear in `CHANGELO
   page or Search notes on a deck.
 - Export all decks: Download every deck you own, with your progress, images and audio, as one file from
   the Decks page. Decks shared with you are not included.
+- Export with shared decks: The same, plus every deck shared with you and your own progress on it. If a
+  shared deck has the same name as one of yours, it gets a number, like Spanish (2).
 - Note preview: Editing a note now shows its preview, images included, as soon as the page opens.
 - Switch accounts: Sign in to more than one account in the same browser and switch between them from
   your name at the top of the page, with no password. There is no lock yet, so anyone using that
@@ -78,7 +80,11 @@ continue on indented lines). The section's version must also appear in `CHANGELO
   exported too.
 - Re-importing a deck you exported no longer counts your reviews twice.
 - Importing from Anki: Suspended cards that you had already studied stay suspended.
+- Cloze cards: A hidden word inside a link address, an image description or text with furigana no longer
+  breaks the card, and a < sign in or before one no longer hides the text around it.
 - Note types, tags and deck names now have sensible size limits.
 
 ### Security
+- Switched accounts: If you send a form from a page you opened under another account, nothing is saved and
+  a page tells you how to go back and send it from the right account.
 - Changing your password also cancels any reset link still outstanding.

@@ -23,9 +23,9 @@ type GetDeckForExportParams struct {
 	DeckID   pgtype.UUID
 }
 
-// Export (#59, #140, #84). Every statement here is called only from internal/apkg/dbexport.go. The first
-// two decide which decks are in the package: one deck the caller can view, or every deck they own. The
-// rest take those decks as deck_ids, and each is scoped two ways at once:
+// Export (#59, #140, #84, #355). Every statement here is called only from internal/apkg/dbexport.go. The
+// first three decide which decks are in the package: one deck the caller can view, every deck they own, or
+// every deck they can view. The rest take those decks as deck_ids, and each is scoped two ways at once:
 //
 //   - by DECK. Card membership is the definition: a card is in the export iff its own cards.deck_id is
 //     one of these decks (architecture.md §20 -- cards.deck_id is authoritative, notes.deck_id is only
@@ -34,15 +34,15 @@ type GetDeckForExportParams struct {
 //
 //   - by CALLER -- deck_access, never owner_id alone (CLAUDE.md §9's "no cross-user reads without a
 //     deck_access row", "authorisation is explicit at the query layer"). The deck_access join is
-//     repeated on every statement rather than trusted to the first two; deck_access is primary-keyed
+//     repeated on every statement rather than trusted to the first three; deck_access is primary-keyed
 //     (deck_id, user_id), so the join is a guard, never a fan-out.
 //
 // user_card_state/review_log are the caller's OWN rows on these decks' cards -- not the owner's. A
 // shared deck's other reviewers' progress is exactly what apkg-format.md's Export section says
 // cannot be represented in a single Anki collection.
 //
-// Note types and notes put the caller's own rows first: names and guids are unique only per owner, and
-// when two rows share one, the first keeps it (dbexport.go).
+// Decks, note types and notes put the caller's own rows first: names and guids are unique only per owner,
+// and when two rows share one, the first keeps it (dbexport.go).
 func (q *Queries) GetDeckForExport(ctx context.Context, arg GetDeckForExportParams) (Deck, error) {
 	row := q.db.QueryRow(ctx, getDeckForExport, arg.CallerID, arg.DeckID)
 	var i Deck
@@ -275,7 +275,6 @@ WHERE d.owner_id = $1
 ORDER BY d.id
 `
 
-// Owned decks only (#84); decks shared with the caller are #355.
 func (q *Queries) ListOwnedDecksForExport(ctx context.Context, callerID pgtype.UUID) ([]Deck, error) {
 	rows, err := q.db.Query(ctx, listOwnedDecksForExport, callerID)
 	if err != nil {
@@ -480,6 +479,41 @@ func (q *Queries) ListUserCardStateForExport(ctx context.Context, arg ListUserCa
 			&i.Suspended,
 			&i.BuriedUntil,
 			&i.Flag,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listViewableDecksForExport = `-- name: ListViewableDecksForExport :many
+SELECT d.id, d.owner_id, d.name, d.description, d.preset, d.created_at, d.modified_at, d.anki_id FROM decks d
+JOIN deck_access da ON da.deck_id = d.id AND da.user_id = $1 AND da.can_view
+ORDER BY (d.owner_id <> $1), d.id
+`
+
+func (q *Queries) ListViewableDecksForExport(ctx context.Context, callerID pgtype.UUID) ([]Deck, error) {
+	rows, err := q.db.Query(ctx, listViewableDecksForExport, callerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Deck
+	for rows.Next() {
+		var i Deck
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Description,
+			&i.Preset,
+			&i.CreatedAt,
+			&i.ModifiedAt,
+			&i.AnkiID,
 		); err != nil {
 			return nil, err
 		}

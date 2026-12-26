@@ -93,7 +93,7 @@ func RenderCard(tmpl Template, note Note, ordinal int32, isCloze bool) (Card, er
 	if err := evaluate(qToks, qCtx, &qBuf); err != nil {
 		return Card{}, err
 	}
-	qSanitised := sanitiseCardHTML(markInactive(qBuf.String()))
+	qSanitised := sanitiseCardHTML(markClozes(qBuf.String()))
 	question, err := finaliseRendered(qSanitised, qCtx.typeAnswer)
 	if err != nil {
 		return Card{}, err
@@ -107,7 +107,7 @@ func RenderCard(tmpl Template, note Note, ordinal int32, isCloze bool) (Card, er
 	if err := evaluate(aToks, aCtx, &aBuf); err != nil {
 		return Card{}, err
 	}
-	aSanitised := sanitiseCardHTML(markInactive(aBuf.String()))
+	aSanitised := sanitiseCardHTML(markClozes(aBuf.String()))
 	answer, err := finaliseRendered(aSanitised, aCtx.typeAnswer)
 	if err != nil {
 		return Card{}, err

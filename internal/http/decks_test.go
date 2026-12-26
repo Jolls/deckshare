@@ -759,7 +759,7 @@ func TestDeckEditRoute_DeleteButtonGatedByCanDelete(t *testing.T) {
 	w := doRequest(handler, "POST", "/decks", "name=Owner Deck", ownerCookie, "http://example.com")
 	deckPath := w.Header().Get("Location")
 	deckID := strings.TrimPrefix(deckPath, "/decks/")
-	deleteAction := `action="` + deckPath + `/delete"`
+	deleteAction := `action="` + deckPath + `/delete?u=`
 
 	settingsOnlyEmail := testEmail()
 	settingsOnlyCookie := loginCookie(t, tx, a, settingsOnlyEmail, "correct-horse-battery")

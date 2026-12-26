@@ -3,6 +3,7 @@ package render
 import (
 	"html"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,37 +11,83 @@ import (
 	nethtml "golang.org/x/net/html"
 )
 
-// inactiveOpen and inactiveClose bracket a non-active cloze until markInactive turns them into a
-// span. A span written directly would break an attribute the cloze sits in. Both are Unicode
-// noncharacters, so real field text never contains them.
+// These bracket a cloze until markClozes turns them into a span. A span written directly would
+// break an attribute the cloze sits in. All are Unicode noncharacters, so real field text never
+// contains them.
 const (
 	inactiveOpen  = "\uFDD0"
 	inactiveClose = "\uFDD1"
+	activeOpen    = "\uFDD2"
+	activeClose   = "\uFDD3"
+
+	clozeMarks = inactiveOpen + inactiveClose + activeOpen + activeClose
 )
 
 var (
-	stripInactive = strings.NewReplacer(inactiveOpen, "", inactiveClose, "")
-	spanInactive  = strings.NewReplacer(inactiveOpen, `<span class="cloze-inactive">`, inactiveClose, `</span>`)
+	stripMarks = strings.NewReplacer(inactiveOpen, "", inactiveClose, "", activeOpen, "", activeClose, "")
+	spanMarks  = strings.NewReplacer(inactiveOpen, `<span class="cloze-inactive">`, inactiveClose, `</span>`,
+		activeOpen, `<span class="cloze">`, activeClose, `</span>`)
 )
 
-// markInactive turns the markers in text into cloze-inactive spans and drops those inside tags
-// and comments.
-func markInactive(fragment string) string {
-	if !strings.Contains(fragment, inactiveOpen) && !strings.Contains(fragment, inactiveClose) {
+// markClozes turns the markers in text into spans and drops those inside tags and comments. What looks
+// like a tag may be a stray "<", as in "a<b then {{c1::c}}", which would take the cloze and everything up
+// to the next ">" with it. A tag that holds a marker is therefore written as text if strayTag says so.
+func markClozes(fragment string) string {
+	if !strings.ContainsAny(fragment, clozeMarks) {
 		return fragment
 	}
 	var out strings.Builder
+	writeText := func(s string) { out.WriteString(spanMarks.Replace(strings.ReplaceAll(s, "<", "&lt;"))) }
 	z := nethtml.NewTokenizer(strings.NewReader(fragment))
 	for {
-		switch z.Next() {
-		case nethtml.ErrorToken:
+		kind := z.Next()
+		raw := string(z.Raw())
+		switch kind {
+		case nethtml.ErrorToken: // what is left: nothing, or a tag that never ends
+			if strings.ContainsAny(fragment, clozeMarks) {
+				writeText(fragment)
+			}
 			return out.String()
 		case nethtml.TextToken:
-			out.WriteString(spanInactive.Replace(string(z.Raw())))
+			out.WriteString(spanMarks.Replace(raw))
 		default:
-			out.WriteString(stripInactive.Replace(string(z.Raw())))
+			end := strayTag(raw)
+			if end == 0 || strings.HasPrefix(raw, "<!--") { // "</" and a marker is a comment to the tokenizer too
+				out.WriteString(stripMarks.Replace(raw))
+				break
+			}
+			writeText(raw[:end])
+			if end < len(raw) { // a real tag may start there
+				fragment = fragment[end:]
+				z = nethtml.NewTokenizer(strings.NewReader(fragment))
+				continue
+			}
 		}
+		fragment = fragment[len(raw):]
 	}
+}
+
+var (
+	quotedValueRe = regexp.MustCompile(`=\s*(?:"[^"]*"|'[^']*')`)
+	// One- and two-letter SVG names are left out: "a<b and x=5" is not a tag.
+	htmlAttrRe = regexp.MustCompile(`(?i)[\s/"'](?:src|alt|href|class|id|style|title|lang|dir|rel|target|width|height|` +
+		`align|valign|(?:col|row)?span|border|color|face|size|fill|stroke|points|viewbox|data-[\w-]+)=`)
+)
+
+// strayTag is how much of a tag that holds a marker is really text: 0 for a real tag. It is text up to
+// another "<" outside quotes, or all of it if none of its attributes is one HTML has.
+func strayTag(raw string) int {
+	if !strings.ContainsAny(raw, clozeMarks) {
+		return 0
+	}
+	unquoted := quotedValueRe.ReplaceAllStringFunc(raw, func(v string) string { return strings.Repeat("=", len(v)) })
+	if i := strings.LastIndexByte(unquoted, '<'); i > 0 {
+		return i
+	}
+	if htmlAttrRe.MatchString(stripMarks.Replace(unquoted)) {
+		return 0
+	}
+	return len(raw)
 }
 
 // clozeSpan is one {{cN::text::hint}} marker in field content.
@@ -171,15 +218,15 @@ func renderClozeRecursive(s string, ctx *context, out *strings.Builder) {
 		active := ctx.isCloze && sp.num == int(ctx.ordinal)+1
 		switch {
 		case active && ctx.isQuestionSide:
+			hint := "..."
 			if sp.hint != "" {
-				out.WriteString(`<span class="cloze">[` + html.EscapeString(sp.hint) + `]</span>`)
-			} else {
-				out.WriteString(`<span class="cloze">[...]</span>`)
+				hint = html.EscapeString(sp.hint)
 			}
+			out.WriteString(activeOpen + "[" + hint + "]" + activeClose)
 		case active && !ctx.isQuestionSide:
-			out.WriteString(`<span class="cloze">`)
+			out.WriteString(activeOpen)
 			renderClozeRecursive(sp.text, ctx, out)
-			out.WriteString(`</span>`)
+			out.WriteString(activeClose)
 		case ctx.isCloze:
 			out.WriteString(inactiveOpen)
 			renderClozeRecursive(sp.text, ctx, out)

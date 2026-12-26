@@ -35,6 +35,8 @@ var pagePartials = map[string][]string{
 	"import_ai":      {"templates/back_to_decks.html", "templates/no_note_types.html"},
 	"note_form":      {"templates/no_note_types.html"},
 	"not_found":      {"templates/back_to_decks.html"},
+
+	"switched_account": {"templates/back_to_decks.html"},
 }
 
 // pageFuncs feed the layout/header chrome (version footer, what's-new bar) from package state, so
@@ -52,7 +54,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 		"decks", "deck_new", "deck", "deck_edit", "access", "progress", "stats", "flags", "browse",
 		"notetypes", "notetype_form", "note_form", "release_notes",
 		"review", "study", "import", "import_ai",
-		"not_found",
+		"not_found", "switched_account",
 	} {
 		files := append([]string{"templates/layout.html", "templates/header.html", "templates/" + name + ".html"}, pagePartials[name]...)
 		t, err := template.New("").Funcs(pageFuncs).ParseFS(web.Templates, files...)

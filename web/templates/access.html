@@ -25,10 +25,10 @@
             <td><input type="checkbox" name="can_view_flags" form="edit-{{.UserID}}" {{if .CanViewFlags}}checked{{end}}></td>
             <td>
                 <button type="submit" form="edit-{{.UserID}}">Save</button>
-                <form method="post" action="/decks/{{$.Deck.ID}}/access/{{.UserID}}/reset" style="display:inline">
+                <form method="post" action="/decks/{{$.Deck.ID}}/access/{{.UserID}}/reset?u={{$.User.ID}}" style="display:inline">
                     <button type="submit" x-data @click="confirm('Reset this user\'s progress on this deck? This cannot be undone. If they already studied today, today\'s daily new/review limit still applies -- the deck behaves like new starting tomorrow.') || $event.preventDefault()">Reset progress</button>
                 </form>
-                <form method="post" action="/decks/{{$.Deck.ID}}/access/{{.UserID}}/delete" style="display:inline">
+                <form method="post" action="/decks/{{$.Deck.ID}}/access/{{.UserID}}/delete?u={{$.User.ID}}" style="display:inline">
                     <button type="submit" x-data @click="confirm('Revoke this user\'s access?') || $event.preventDefault()">Revoke</button>
                 </form>
             </td>
@@ -40,12 +40,12 @@
 {{/* A <form> cannot wrap a <tr>, so each row's checkboxes and Save button associate with their
      form by id instead. The forms carry no controls of their own. */}}
 {{range .Collaborators}}
-<form id="edit-{{.UserID}}" method="post" action="/decks/{{$.Deck.ID}}/access/{{.UserID}}/edit" hidden></form>
+<form id="edit-{{.UserID}}" method="post" action="/decks/{{$.Deck.ID}}/access/{{.UserID}}/edit?u={{$.User.ID}}" hidden></form>
 {{end}}
 
 <section>
     <h2>Grant access</h2>
-    <form method="post" action="/decks/{{.Deck.ID}}/access">
+    <form method="post" action="/decks/{{.Deck.ID}}/access?u={{.User.ID}}">
         <label for="email">Email</label>
         <input type="email" id="email" name="email" required>
 

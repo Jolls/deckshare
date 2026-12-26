@@ -5,7 +5,7 @@
    remove {{.RemovedCount}} card(s) whose template doesn't exist on the new note type (their
    review history is kept, but the card and its current scheduling progress are deleted) and add
    {{.AddedCount}} new card(s) starting fresh.</p>
-<form method="post" action="/notes/{{.Note.ID}}/edit">
+<form method="post" action="/notes/{{.Note.ID}}/edit?u={{.User.ID}}">
     <input type="hidden" name="note_type_id" value="{{.TargetNoteType.ID}}">
     <input type="hidden" name="confirm_note_type_change" value="1">
     {{range .FieldValues}}<input type="hidden" name="field[]" value="{{.}}">{{end}}
@@ -36,7 +36,7 @@
 {{end}}
 {{else if .IsNew}}
 <h1>Add note to {{.Deck.Name}}</h1>
-<form method="post" action="/decks/{{.Deck.ID}}/notes">
+<form method="post" action="/decks/{{.Deck.ID}}/notes?u={{.User.ID}}">
     <input type="hidden" name="note_type_id" value="{{.NoteType.ID}}">
     {{range .Fields}}
     <label>{{.Name}}</label>
@@ -52,7 +52,7 @@
 <div id="note-preview"></div>
 {{else}}
 <h1>Edit note</h1>
-<form method="post" action="/notes/{{.Note.ID}}/edit">
+<form method="post" action="/notes/{{.Note.ID}}/edit?u={{.User.ID}}">
     {{$values := .FieldValues}}
     {{range $i, $f := .Fields}}
     <label>{{$f.Name}}</label>
@@ -75,7 +75,7 @@
 </form>
 <div id="note-preview"></div>
 
-<form method="post" action="/notes/{{.Note.ID}}/move">
+<form method="post" action="/notes/{{.Note.ID}}/move?u={{.User.ID}}">
     <label for="target_deck_id">Move to deck</label>
     <select id="target_deck_id" name="target_deck_id">
         {{range .Decks}}{{if .CanEditContent}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}
@@ -83,7 +83,7 @@
     <button type="submit">Move</button>
 </form>
 
-<form method="post" action="/notes/{{.Note.ID}}/delete">
+<form method="post" action="/notes/{{.Note.ID}}/delete?u={{.User.ID}}">
     <button type="submit" x-data @click="confirm('Delete this note?') || $event.preventDefault()">Delete note</button>
 </form>
 {{end}}

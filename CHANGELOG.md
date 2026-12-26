@@ -8,6 +8,28 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.43] - 2026-12-26
+
+### Added
+- "Export with shared decks" on the decks page: your own decks plus every deck shared with you, with your
+  progress on each. A shared deck with the name of one of yours is numbered
+  ([#355](https://github.com/Jolls/deckshare/issues/355)).
+
+### Changed
+- An import form sent from another account's page answers with the same page as every other form, instead
+  of the import form ([#358](https://github.com/Jolls/deckshare/issues/358)).
+
+### Fixed
+- A cloze for the card's own number inside a link address or image description no longer breaks the tag, and
+  one shown through `{{furigana:cloze:Field}}` no longer shows broken HTML
+  ([#357](https://github.com/Jolls/deckshare/issues/357)).
+- An unescaped `<` in or before a cloze, as in `x<y`, no longer hides the text around it
+  ([#357](https://github.com/Jolls/deckshare/issues/357)).
+
+### Security
+- Every form sent from a page opened under another account is refused with 409, and nothing is saved
+  ([#358](https://github.com/Jolls/deckshare/issues/358)).
+
 ## [0.3.42] - 2026-12-25
 
 ### Added
