@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.36] - 2026-12-25
+## [0.3.37] - 2026-12-25
 
 ### New features
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
@@ -64,6 +64,7 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Importing the same deck twice at once, such as by double-clicking Import, no longer shows an error.
 - Tags from AI import: A tag of several words is now joined with underscores, like heart_failure, so
   you can search for it and remove it. Tags you already have are fixed too.
+- Importing from Anki: Suspended cards that you had already studied stay suspended.
 - Note types, tags and deck names now have sensible size limits.
 
 ### Security
