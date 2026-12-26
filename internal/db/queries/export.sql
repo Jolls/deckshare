@@ -76,3 +76,10 @@ JOIN cards c ON c.id = rl.card_id
 JOIN deck_access da ON da.deck_id = sqlc.arg(deck_id) AND da.user_id = sqlc.arg(caller_id) AND da.can_view
 WHERE c.deck_id = sqlc.arg(deck_id) AND rl.user_id = sqlc.arg(caller_id)
 ORDER BY rl.card_id, rl.reviewed_at;
+
+-- Every file the deck has a ref to; dbexport.go keeps the ones the exported notes use.
+-- name: ListMediaRefsForDeckExport :many
+SELECT mr.* FROM media_refs mr
+JOIN deck_access da ON da.deck_id = mr.deck_id AND da.user_id = sqlc.arg(caller_id) AND da.can_view
+WHERE mr.deck_id = sqlc.arg(deck_id)
+ORDER BY mr.filename;

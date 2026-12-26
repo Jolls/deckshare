@@ -8,6 +8,22 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.40] - 2026-12-25
+
+### Changed
+- An export over 500 MB answers 422 with a message instead of a 500
+  ([#354](https://github.com/Jolls/deckshare/issues/354)).
+
+### Fixed
+- Deck export includes the images and audio the deck uses, and gives every note, card, review and note
+  type its own id, so decks made by AI import can be exported
+  ([#354](https://github.com/Jolls/deckshare/issues/354)).
+- Re-importing your own export no longer logs your DeckShare reviews a second time
+  ([#354](https://github.com/Jolls/deckshare/issues/354)).
+- Moving a note to another deck takes along its audio and the files its note type's styling uses, not only
+  its images
+  ([#354](https://github.com/Jolls/deckshare/issues/354)).
+
 ## [0.3.39] - 2026-12-25
 
 ### Added

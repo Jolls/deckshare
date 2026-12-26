@@ -263,15 +263,21 @@ func TestMoveNote_CopiesOnlyReferencedMedia(t *testing.T) {
 	template := mustTemplate(t, tx, noteType, 0)
 	note := mustNote(t, tx, owner, noteType, d1)
 	if _, err := tx.Exec(ctx, `UPDATE notes SET fields = $1 WHERE id = $2`,
-		[]byte(`["<img src=\"flag.svg\" />", "<img src=\"my map.png\"><img src=\"taken.png\"><img src=\"caf%E9.jpg\"><img src=\"%00.jpg\">", "photo.jpg"]`), note); err != nil {
+		[]byte(`["<img src=\"flag.svg\" />", "<img src=\"my map.png\"><img src=\"taken.png\"><img src=\"caf%E9.jpg\"><img src=\"%00.jpg\">[sound:a.mp3]", "photo.jpg"]`), note); err != nil {
 		t.Fatalf("set fields: %v", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE templates SET qfmt = '{{Front}}<img src="_logo.png"><img src="{{Image}}">' WHERE id = $1`, template); err != nil {
 		t.Fatalf("set qfmt: %v", err)
 	}
+	if _, err := tx.Exec(ctx, `UPDATE templates SET browser_qfmt = '<img src="bq.png">', browser_afmt = '<img src="ba.png">' WHERE id = $1`, template); err != nil {
+		t.Fatalf("set browser templates: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE note_types SET css = '.card { background: url("bg.png") }' WHERE id = $1`, noteType); err != nil {
+		t.Fatalf("set css: %v", err)
+	}
 
 	shas := map[string]string{}
-	for _, name := range []string{"flag.svg", "my map.png", "_logo.png", "photo.jpg", "taken.png", "unrelated.png"} {
+	for _, name := range []string{"flag.svg", "my map.png", "_logo.png", "photo.jpg", "a.mp3", "taken.png", "unrelated.png", "bq.png", "ba.png", "bg.png"} {
 		shas[name] = fmt.Sprintf("%064d", nextSeq())
 		mustMediaBlob(t, tx, shas[name])
 		mustMediaRef(t, tx, d1, name, shas[name])
@@ -295,7 +301,8 @@ func TestMoveNote_CopiesOnlyReferencedMedia(t *testing.T) {
 	}
 	want := map[string]string{
 		"flag.svg": shas["flag.svg"], "my map.png": shas["my map.png"], "_logo.png": shas["_logo.png"],
-		"photo.jpg": shas["photo.jpg"], "taken.png": existing,
+		"photo.jpg": shas["photo.jpg"], "a.mp3": shas["a.mp3"], "taken.png": existing,
+		"bq.png": shas["bq.png"], "ba.png": shas["ba.png"], "bg.png": shas["bg.png"],
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("target deck media_refs = %v, want %v", got, want)

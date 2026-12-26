@@ -150,8 +150,8 @@ func MoveNote(ctx context.Context, tx pgx.Tx, userID, noteID, targetDeckID pgtyp
 	return copyNoteMediaRefs(ctx, q, note, targetDeckID)
 }
 
-// copyNoteMediaRefs gives targetDeckID a media_refs row for each file note's fields or templates
-// reference. Media resolves per deck, so without this a moved note's images break. note is the row
+// copyNoteMediaRefs gives targetDeckID a media_refs row for each file note's fields, templates or
+// stylesheet reference. Media resolves per deck, so without this a moved note's images break. note is the row
 // as it was before the move: its DeckID is the source deck.
 func copyNoteMediaRefs(ctx context.Context, q *Queries, note Note, targetDeckID pgtype.UUID) error {
 	var values []string
@@ -167,6 +167,11 @@ func copyNoteMediaRefs(ctx context.Context, q *Queries, note Note, targetDeckID 
 		return err
 	}
 
+	noteType, err := q.GetNoteType(ctx, note.NoteTypeID)
+	if err != nil {
+		return err
+	}
+
 	fields := make([]render.Field, len(values))
 	for i, v := range values {
 		fields[i].Value = v
@@ -174,13 +179,14 @@ func copyNoteMediaRefs(ctx context.Context, q *Queries, note Note, targetDeckID 
 			fields[i].Name = fieldRows[i].Name
 		}
 	}
-	templates := make([]render.Template, len(templateRows))
-	for i, t := range templateRows {
-		templates[i] = render.Template{Name: t.Name, Qfmt: t.Qfmt, Afmt: t.Afmt}
+	templates := make([]render.Template, 0, 2*len(templateRows))
+	for _, t := range templateRows {
+		templates = append(templates, render.Template{Qfmt: t.Qfmt, Afmt: t.Afmt},
+			render.Template{Qfmt: t.BrowserQfmt, Afmt: t.BrowserAfmt})
 	}
 	return q.CopyMediaRefs(ctx, CopyMediaRefsParams{
 		TargetDeckID: targetDeckID,
 		SourceDeckID: note.DeckID,
-		Filenames:    render.MediaFilenames(fields, templates),
+		Filenames:    append(render.MediaFilenames(fields, templates), render.MediaNamesIn(noteType.Css)...),
 	})
 }

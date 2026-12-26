@@ -322,6 +322,31 @@ card rows (`GET /decks/{id}/export`, #140).
 Lossy in that direction by definition — a shared deck's other users' progress cannot be
 represented in an Anki collection. That's fine and expected, but the UI should say so.
 
+**Media** ([#354](https://github.com/Jolls/deckshare/issues/354)). The package holds the files that
+the exported notes and their note types' templates and CSS refer to (`<img src>` and other
+`src`/`poster`/`data`/`href` attributes, `[sound:...]`, CSS `url(...)`), plus every file of the deck
+whose name starts with `_`, and the `latex-` images if the deck has LaTeX markup. Not every `media_refs` row: an import gives each deck it touches a ref to
+every file in the package. A file missing from the blob store is left out and logged.
+
+**Ids.** Every note type, note, card and review has its own id. A row keeps its `anki_id` unless an
+earlier row in the package has the same one; the rest count up from a fallback until they find a free
+id. A review's id is also its time, so a clash moves it by a millisecond or more.
+
+**Size.** The package may be up to 500 MiB. It can still hold more than 5,000 files, or a file over
+100 MiB, which DeckShare's own import refuses.
+
+**Not verified: desktop Anki.** Only DeckShare's own reader has opened these files. Compared with a real
+collection (anki-schema.md), the writer leaves out `col.mod/scm/dty/usn/ls/conf/dconf/tags`,
+`notes.usn/sfld/flags/data`, `cards.mod/usn/left`, `revlog.usn`, the `graves` table, and `revlog` itself
+when there are no reviews.
+
+**Re-import.** A user who re-imports their own export doesn't get their reviews twice. `unloggedReviews`
+pairs each review already logged with at most one arriving review of the same card and rating, whose id
+is the logged review's time in milliseconds or was moved up from it: by up to 100 ms, or further past
+ids the package also uses.
+That covers a review with no `anki_id` and one moved to keep ids unique, and keeps two real reviews
+made at the same instant.
+
 ### Known export losses
 
 Three round-trip losses are permanent given the current schema — each would need a new column to

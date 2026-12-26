@@ -2,6 +2,7 @@ package apkg
 
 import (
 	"cmp"
+	"io"
 	"math"
 	"slices"
 	"strconv"
@@ -137,6 +138,9 @@ type IrMedia struct {
 	SHA256    string // lowercase hex
 	SizeBytes int64
 	Data      []byte
+	// Open is set instead of Data on export, so Write copies the file from the blob store without
+	// holding every file in memory at once.
+	Open func() (io.ReadCloser, error)
 }
 
 // secondsPerDay is Anki's day length wherever a column encodes an interval as a whole number of

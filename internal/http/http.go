@@ -53,7 +53,7 @@ func NewHandler(pool *pgxpool.Pool, a *auth.Service, blobs *media.Store, trusted
 	registerMediaRoutes(mux, pool, blobs)
 	packageSlots := make(chan struct{}, packageConcurrency)
 	registerImportRoutes(mux, pool, pages, blobs, time.Now, packageSlots)
-	registerExportRoutes(mux, pool, pages, time.Now, packageSlots)
+	registerExportRoutes(mux, pool, pages, blobs, time.Now, packageSlots)
 	registerAIImportRoutes(mux, pool, pages)
 	return requestLog(securityHeaders(a.Middleware(captureUser(mux)))), nil
 }

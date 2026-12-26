@@ -133,7 +133,7 @@ func TestExport_RoundTripsThroughReimport(t *testing.T) {
 			t.Fatalf("owner A deck %q: %v", d.Name, err)
 		}
 
-		col2, err := Export(ctx, tx, deck.ID, ownerA, now)
+		col2, err := Export(ctx, tx, deck.ID, ownerA, now, testMediaStore(t))
 		if err != nil {
 			t.Fatalf("Export(%q): %v", d.Name, err)
 		}
@@ -327,7 +327,7 @@ func TestExport_ScopedToDeckAndCaller(t *testing.T) {
 		t.Fatalf("seed collaborator state: %v", err)
 	}
 
-	col, err := Export(ctx, tx, defaultDeck.ID, collab, now)
+	col, err := Export(ctx, tx, defaultDeck.ID, collab, now, testMediaStore(t))
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
@@ -390,7 +390,7 @@ func TestExport_ScopedToDeckAndCaller(t *testing.T) {
 	}
 
 	// No deck_access row on the sub-deck: not merely empty, but indistinguishable from absent.
-	if _, err := Export(ctx, tx, subDeck.ID, collab, now); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := Export(ctx, tx, subDeck.ID, collab, now, testMediaStore(t)); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("Export of an unshared deck: err = %v, want pgx.ErrNoRows", err)
 	}
 }
@@ -465,7 +465,7 @@ func TestExport_HandAddedCardExportsItsPosition(t *testing.T) {
 		t.Fatalf("CreateNoteWithCards: %v", err)
 	}
 
-	col, err := Export(ctx, tx, deck.ID, owner, now)
+	col, err := Export(ctx, tx, deck.ID, owner, now, testMediaStore(t))
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}

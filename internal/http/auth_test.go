@@ -137,7 +137,7 @@ func newTestHandlerWithSlots(t *testing.T, tx pgx.Tx, cfg auth.Config, slots cha
 	registerReviewRoutes(mux, tx, pages, fragments, clock)
 	registerMediaRoutes(mux, tx, blobs)
 	registerImportRoutes(mux, tx, pages, blobs, clock, slots)
-	registerExportRoutes(mux, tx, pages, clock, slots)
+	registerExportRoutes(mux, tx, pages, blobs, clock, slots)
 	registerAIImportRoutes(mux, tx, pages)
 	return requestLog(securityHeaders(a.Middleware(captureUser(mux)))), a
 }

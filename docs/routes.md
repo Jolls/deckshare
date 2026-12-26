@@ -255,7 +255,7 @@ report against the right deck (#330).
 |---|---|---|---|
 | GET | `/import` | session | Upload form |
 | POST | `/import` | session | Upload `.apkg`; synchronous `read → IR → db`, redirects to the resulting deck. Idempotent on `(owner_id, guid)` (§7, invariant §2.2) |
-| GET | `/decks/{id}/export` | `can_view` | Stream a `.apkg` (`db → IR → write`, `Content-Disposition: attachment`) — a read of the deck's content, not an edit. Scoped to the one deck (subdecks are separate decks and are not followed) and to the **caller's own** progress — a collaborator exports the deck's content with their own `user_card_state`, never the owner's |
+| GET | `/decks/{id}/export` | `can_view` | Stream a `.apkg` (`db → IR → write`, `Content-Disposition: attachment`) — a read of the deck's content, not an edit. Includes the images and audio the deck's notes and note types use (#354). Scoped to the one deck (subdecks are separate decks and are not followed) and to the **caller's own** progress — a collaborator exports the deck's content with their own `user_card_state`, never the owner's |
 
 Synchronous upload is a Simplicity First choice for MVP — no job queue. Revisit if a large
 collection makes the request time out; nothing here blocks adding an async path later.
@@ -263,8 +263,11 @@ Full-collection `.colpkg` export isn't scoped yet — not required by any Milest
 Milestone 2 scope (architecture.md §11).
 
 `POST /import` and `GET /decks/{id}/export` share `packageConcurrency` (2) slots; with every slot
-taken they answer `503` with `Retry-After: 30`. Export output is capped at `maxExportBytes`
-(500 MiB). Both bound whole-package memory use ([#214](https://github.com/Jolls/deckshare/issues/214)).
+taken they answer `503` with `Retry-After: 30`. The slots bound whole-package memory use
+([#214](https://github.com/Jolls/deckshare/issues/214)). An export is built in a temp file and
+capped at `maxExportBytes` (500 MiB); over that it answers `422` with a message. It gives its slot back
+before sending the file, and the client has `downloadTimeout` (an hour) to download it. At most `maxDownloads` (8) exports are
+unfinished at once; past that it answers the same `503`.
 
 ---
 

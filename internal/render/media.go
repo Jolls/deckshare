@@ -24,6 +24,15 @@ var urlSafeFilenameRe = regexp.MustCompile(`^(?:[A-Za-z0-9._~!$&'()*+,;=@\[\]-]|
 // fieldTagRe matches {{Field}} and {{filter:Field}}, capturing the field name.
 var fieldTagRe = regexp.MustCompile(`\{\{(?:[^{}]*:)?([^{}:]+)\}\}`)
 
+// Where a field, template or stylesheet names a media file. Each regexp's group 1 is the name as
+// written, quotes included; soundRe (filters.go) is the fourth place.
+var (
+	startTagRe  = regexp.MustCompile(`(?i)<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>`)
+	mediaAttrRe = regexp.MustCompile(`(?i)[\s"'/](?:src|poster|data|(?:xlink:)?href)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)`)
+	cssImportRe = regexp.MustCompile(`(?i)@import\s*("[^"]*"|'[^']*')`)
+	cssURLRe    = regexp.MustCompile(`(?i)url\(\s*("[^"]*"|'[^']*'|[^)"'\s]+)\s*\)`)
+)
+
 // MediaResolver looks up the blob stored for an Anki media filename, as extracted from an
 // <img src="filename.jpg"> the .apkg import left untouched in note field HTML (§7). ok is false
 // when the import never saw that filename on this deck.
@@ -51,8 +60,8 @@ func RewriteMediaSrcs(cardHTML string, resolve MediaResolver) string {
 	})
 }
 
-// MediaFilenames returns every name an <img src> in a note's fields or templates could be stored
-// under in media_refs, including a src the template builds from a field (<img src="{{Image}}">).
+// MediaFilenames returns every name a media reference in a note's fields or templates could be stored
+// under in media_refs, including one the template builds from a field (<img src="{{Image}}">).
 // Names that aren't media references are included too; they just match no row.
 func MediaFilenames(fields []Field, templates []Template) []string {
 	values := make(map[string]string, len(fields))
@@ -74,12 +83,83 @@ func MediaFilenames(fields []Field, templates []Template) []string {
 
 	names := []string{}
 	for _, f := range fragments {
-		mapImgSrcs(f, func(src string) string {
-			names = append(names, mediaNames(strings.TrimSpace(src))...)
-			return src
-		})
+		names = append(names, MediaNamesIn(f)...)
 	}
 	return names
+}
+
+// MediaNamesIn returns every name a media reference in text could be stored under in media_refs. text
+// is a field, a template side or a stylesheet.
+func MediaNamesIn(text string) []string {
+	var names []string
+	mapMediaRefs(text, func(ref string) string {
+		names = append(names, refNames(ref)...)
+		return ref
+	})
+	// The regexps skip a tag with a stray quote (<img src="a.jpg"">), which browsers and
+	// RewriteMediaSrcs still read.
+	mapImgSrcs(text, func(src string) string {
+		names = append(names, mediaNames(strings.TrimSpace(src))...)
+		return src
+	})
+	return names
+}
+
+// refParts lists the parts of a reference that could be its file name: all of it, or what comes before a
+// "?" or "#" (font.eot?#iefix, icons.svg#star). A name can contain either, so every cut is a candidate.
+func refParts(ref string) []string {
+	parts := []string{ref}
+	for i, c := range ref {
+		if c == '?' || c == '#' {
+			parts = append(parts, ref[:i])
+		}
+	}
+	return parts
+}
+
+// refNames is mediaNames for a reference as it is spelled in markup.
+func refNames(ref string) []string {
+	var names []string
+	for _, part := range refParts(ref) {
+		names = append(names, partNames(part)...)
+	}
+	return names
+}
+
+func partNames(part string) []string {
+	return mediaNames(strings.Trim(html.UnescapeString(part), " \t\r\n\"'"))
+}
+
+// mapMediaRefs replaces each media reference in text with f(reference), leaving everything else
+// byte-for-byte: tag attributes, [sound:...] and CSS url(...) or @import "...". f gets the reference as spelled, without
+// its surrounding quotes. Regexps rather than mapImgSrcs's tokenizer, which rewrites a whole tag and
+// would mangle the {{...}} a template can have inside one.
+func mapMediaRefs(text string, f func(ref string) string) string {
+	text = startTagRe.ReplaceAllStringFunc(text, func(tag string) string { return mapGroup(mediaAttrRe, tag, f) })
+	text = mapGroup(soundRe, text, f)
+	text = mapGroup(cssImportRe, text, f)
+	return mapGroup(cssURLRe, text, f)
+}
+
+// mapGroup replaces group 1 of every match of re in s with f(group 1), less any quotes around it.
+func mapGroup(re *regexp.Regexp, s string, f func(string) string) string {
+	matches := re.FindAllStringSubmatchIndex(s, -1)
+	if matches == nil {
+		return s
+	}
+	var out strings.Builder
+	last := 0
+	for _, m := range matches {
+		start, end := m[2], m[3]
+		if end-start >= 2 && (s[start] == '"' || s[start] == '\'') && s[end-1] == s[start] {
+			start, end = start+1, end-1
+		}
+		out.WriteString(s[last:start])
+		out.WriteString(f(s[start:end]))
+		last = end
+	}
+	out.WriteString(s[last:])
+	return out.String()
 }
 
 // mediaNames lists the filenames src may refer to, in lookup order: as written, then

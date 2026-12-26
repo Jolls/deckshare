@@ -7,11 +7,16 @@ import (
 
 // packageConcurrency bounds how many whole-package requests (POST /import, GET
 // /decks/{id}/export) run at once. Each holds an entire .apkg in memory -- up to maxUploadBytes
-// plus apkg.DefaultArchiveLimits' decompressed bytes on import, the generated package on export
-// -- so the slot count, not the request count, bounds how many whole packages are in memory at
-// once (#214). It does not bound one package's peak: a buffer growing by doubling, or the
-// collection built before it, can briefly hold a multiple of the package size.
+// plus apkg.DefaultArchiveLimits' decompressed bytes on import, the exported rows on
+// export, whose package goes to a temp file (#354) -- so the slot count, not the request count,
+// bounds how many whole packages are in memory at once (#214). It does not bound one
+// package's peak: a buffer growing by doubling, or the collection built before it, can briefly hold
+// a multiple of the package size.
 const packageConcurrency = 2
+
+// maxDownloads bounds how many exports are being built or downloaded at once. Each has a temp file of up to
+// maxExportBytes, which stays until the client has read it or downloadTimeout runs out.
+const maxDownloads = 8
 
 // packageRetryAfter is the Retry-After sent with a 503 when every slot is taken.
 const packageRetryAfter = 30 * time.Second
@@ -30,14 +35,12 @@ func acquireSlot(w http.ResponseWriter, slots chan struct{}) (release func(), ok
 	}
 }
 
-// concurrencyLimit runs next only while it holds a slot in slots (see acquireSlot).
-func concurrencyLimit(slots chan struct{}, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		release, ok := acquireSlot(w, slots)
-		if !ok {
-			return
-		}
-		defer release()
-		next.ServeHTTP(w, r)
-	})
+// withSlot runs f only while it holds a slot in slots (see acquireSlot).
+func withSlot(w http.ResponseWriter, slots chan struct{}, f func()) {
+	release, ok := acquireSlot(w, slots)
+	if !ok {
+		return
+	}
+	defer release()
+	f()
 }

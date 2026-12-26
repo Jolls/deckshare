@@ -299,7 +299,8 @@ type InsertImportedReviewLogParams struct {
 // has no client-generated id and this package must not grow a UUID dependency to invent one.
 // stability_before / difficulty_before / fsrs_version stay NULL: Anki's revlog carries SM-2
 // values, and writing a fabricated FSRS prior would be permanently wrong training data
-// (CLAUDE.md §2.5). ON CONFLICT DO NOTHING makes a re-import a no-op on the dedup key.
+// (CLAUDE.md §2.5). ON CONFLICT DO NOTHING makes a re-import a no-op on the dedup key; the reviews that
+// key can't recognise are left out before this runs (ListReviewsForImport).
 func (q *Queries) InsertImportedReviewLog(ctx context.Context, arg InsertImportedReviewLogParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertImportedReviewLog,
 		arg.UserID,
@@ -318,6 +319,52 @@ func (q *Queries) InsertImportedReviewLog(ctx context.Context, arg InsertImporte
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listReviewsForImport = `-- name: ListReviewsForImport :many
+SELECT card_id, rating, reviewed_at, anki_id
+FROM review_log
+WHERE user_id = $1 AND card_id = ANY($2::uuid[])
+ORDER BY reviewed_at, id
+`
+
+type ListReviewsForImportParams struct {
+	UserID  pgtype.UUID
+	CardIds []pgtype.UUID
+}
+
+type ListReviewsForImportRow struct {
+	CardID     pgtype.UUID
+	Rating     int16
+	ReviewedAt pgtype.Timestamptz
+	AnkiID     pgtype.Int8
+}
+
+// What the user has already logged on the cards an import has reviews for. A review made in DeckShare has
+// no anki_id, so InsertImportedReviewLog's dedup key would let the user's own export log it again.
+func (q *Queries) ListReviewsForImport(ctx context.Context, arg ListReviewsForImportParams) ([]ListReviewsForImportRow, error) {
+	rows, err := q.db.Query(ctx, listReviewsForImport, arg.UserID, arg.CardIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReviewsForImportRow
+	for rows.Next() {
+		var i ListReviewsForImportRow
+		if err := rows.Scan(
+			&i.CardID,
+			&i.Rating,
+			&i.ReviewedAt,
+			&i.AnkiID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockImport = `-- name: LockImport :exec

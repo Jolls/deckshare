@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/Jolls/deckshare/internal/db"
+	"github.com/Jolls/deckshare/internal/media"
 )
 
 // Export reads ONE deck's decks/note types/notes/cards row set, plus callerID's own scheduling
@@ -23,9 +23,10 @@ import (
 // a caller without can_view gets pgx.ErrNoRows from GetDeckForExport and nothing else runs.
 //
 // Lossy in one direction by definition (apkg-format.md's Export section): a shared deck's other
-// users' progress cannot fit in a single Anki collection. Media is never exported: #60 built the
-// blob store for import only, so col.Media is always empty.
-func Export(ctx context.Context, tx pgx.Tx, deckID, callerID pgtype.UUID, now time.Time) (*IrCollection, error) {
+// users' progress cannot fit in a single Anki collection.
+//
+// Media files are opened by Write, not here, so the caller can end its transaction first.
+func Export(ctx context.Context, tx db.DBTX, deckID, callerID pgtype.UUID, now time.Time, blobs *media.Store) (*IrCollection, error) {
 	q := db.New(tx)
 
 	deck, err := q.GetDeckForExport(ctx, db.GetDeckForExportParams{DeckID: deckID, CallerID: callerID})
@@ -60,15 +61,23 @@ func Export(ctx context.Context, tx pgx.Tx, deckID, callerID pgtype.UUID, now ti
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing review history for export: %w", err)
 	}
+	mediaRows, err := q.ListMediaRefsForDeckExport(ctx, db.ListMediaRefsForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	if err != nil {
+		return nil, fmt.Errorf("apkg: listing media for export: %w", err)
+	}
 
-	deckAnkiID := exportAnkiID(deck.AnkiID, deck.CreatedAt.Time.UnixMilli())
+	deckAnkiID := deck.CreatedAt.Time.UnixMilli()
+	if deck.AnkiID.Valid {
+		deckAnkiID = deck.AnkiID.Int64
+	}
 	decks := []IrDeck{{AnkiID: deckAnkiID, Name: deck.Name, Description: deck.Description}}
 
+	noteTypeIDs := uniqueAnkiIDs(noteTypeRows, func(nt db.NoteType) (pgtype.Int8, int64) { return nt.AnkiID, uuidFallbackID(nt.ID) })
 	noteTypeAnkiID := make(map[pgtype.UUID]int64, len(noteTypeRows))
 	noteTypeIdx := make(map[pgtype.UUID]int, len(noteTypeRows))
 	noteTypes := make([]IrNoteType, 0, len(noteTypeRows))
-	for _, nt := range noteTypeRows {
-		id := exportAnkiID(nt.AnkiID, uuidFallbackID(nt.ID))
+	for i, nt := range noteTypeRows {
+		id := noteTypeIDs[i]
 		noteTypeAnkiID[nt.ID] = id
 		noteTypeIdx[nt.ID] = len(noteTypes)
 		noteTypes = append(noteTypes, IrNoteType{
@@ -95,10 +104,11 @@ func Export(ctx context.Context, tx pgx.Tx, deckID, callerID pgtype.UUID, now ti
 		})
 	}
 
+	noteIDs := uniqueAnkiIDs(noteRows, func(n db.Note) (pgtype.Int8, int64) { return n.AnkiID, n.CreatedAt.Time.UnixMilli() })
 	noteAnkiID := make(map[pgtype.UUID]int64, len(noteRows))
 	notes := make([]IrNote, 0, len(noteRows))
-	for _, n := range noteRows {
-		id := exportAnkiID(n.AnkiID, n.CreatedAt.Time.UnixMilli())
+	for i, n := range noteRows {
+		id := noteIDs[i]
 		noteAnkiID[n.ID] = id
 		var fields []string
 		if err := json.Unmarshal(n.Fields, &fields); err != nil {
@@ -121,12 +131,13 @@ func Export(ctx context.Context, tx pgx.Tx, deckID, callerID pgtype.UUID, now ti
 		stateByCard[s.CardID] = s
 	}
 
+	cardIDs := uniqueAnkiIDs(cardRows, func(c db.Card) (pgtype.Int8, int64) { return c.AnkiID, uuidFallbackID(c.ID) })
 	cardAnkiID := make(map[pgtype.UUID]int64, len(cardRows))
 	cards := make([]IrCard, 0, len(cardRows))
 	var reviewDueAts []time.Time
 	var position int32
-	for _, c := range cardRows {
-		id := exportAnkiID(c.AnkiID, uuidFallbackID(c.ID))
+	for i, c := range cardRows {
+		id := cardIDs[i]
 		cardAnkiID[c.ID] = id
 		position++
 
@@ -156,23 +167,33 @@ func Export(ctx context.Context, tx pgx.Tx, deckID, callerID pgtype.UUID, now ti
 	}
 	crt := deriveCrt(reviewDueAts, now)
 
+	reviewIDs := uniqueAnkiIDs(reviewRows, func(r db.ReviewLog) (pgtype.Int8, int64) { return r.AnkiID, r.ReviewedAt.Time.UnixMilli() })
 	reviews := make([]IrReview, 0, len(reviewRows))
-	for _, r := range reviewRows {
+	for i, r := range reviewRows {
 		cid, ok := cardAnkiID[r.CardID]
 		if !ok {
 			continue
 		}
-		id := exportAnkiID(r.AnkiID, r.ReviewedAt.Time.UnixMilli())
 		reviews = append(reviews, IrReview{
-			AnkiID: id, CardAnkiID: cid, ReviewedAt: r.ReviewedAt.Time.UTC(),
+			AnkiID: reviewIDs[i], CardAnkiID: cid, ReviewedAt: r.ReviewedAt.Time.UTC(),
 			Rating: r.Rating, IntervalSeconds: int64(r.ScheduledDaysAfter) * secondsPerDay,
 			DurationMs: durationMsValue(r.DurationMs), Kind: r.ReviewKind,
 		})
 	}
 
+	files := make(map[string]string, len(mediaRows))
+	for _, m := range mediaRows {
+		files[m.Filename] = m.Sha256
+	}
+	mediaFiles, warnings, err := exportMedia(files, noteTypes, notes, blobs)
+	if err != nil {
+		return nil, err
+	}
+
 	return &IrCollection{
 		Crt: crt, SchemaVersion: 11,
 		NoteTypes: noteTypes, Decks: decks, Notes: notes, Cards: cards, Reviews: reviews,
+		Media: mediaFiles, Warnings: warnings,
 	}, nil
 }
 
@@ -264,19 +285,36 @@ func durationMsValue(v pgtype.Int4) int32 {
 	return v.Int32
 }
 
-// exportAnkiID reuses a row's original Anki id when it has one (export fidelity, CLAUDE.md's
-// "anki_id... export fidelity only, never a key") and synthesises one otherwise.
-func exportAnkiID(existing pgtype.Int8, fallback int64) int64 {
-	if existing.Valid {
-		return existing.Int64
+// uniqueAnkiIDs gives each row of one table an id no other row in the package has. A row keeps its
+// anki_id unless an earlier row holds the same one, which happens when they came from different
+// collections. Every other row takes the first free id counting up from its fallback. The same rows in
+// the same order always get the same ids.
+func uniqueAnkiIDs[R any](rows []R, id func(R) (ankiID pgtype.Int8, fallback int64)) []int64 {
+	ids := make([]int64, len(rows))
+	used := make(map[int64]bool, len(rows))
+	var rest []int
+	for i, r := range rows {
+		ankiID, _ := id(r)
+		if !ankiID.Valid || used[ankiID.Int64] {
+			rest = append(rest, i)
+			continue
+		}
+		ids[i] = ankiID.Int64
+		used[ankiID.Int64] = true
 	}
-	return fallback
+	for _, i := range rest {
+		_, next := id(rows[i])
+		for used[next] {
+			next++
+		}
+		ids[i] = next
+		used[next] = true
+	}
+	return ids
 }
 
 // uuidFallbackID derives a stable positive int64 from a row's own id for tables (note_types,
-// cards) that carry no timestamp column an Anki id could otherwise be drawn from. Collisions
-// within one table would require two different UUIDs sharing 8 leading bytes -- not a case worth
-// guarding against for a single owner's export.
+// cards) that carry no timestamp column an Anki id could otherwise be drawn from.
 func uuidFallbackID(id pgtype.UUID) int64 {
 	v := int64(binary.BigEndian.Uint64(id.Bytes[:8])) //nolint:gosec // G115: deliberate bit reinterpretation; a negative result is folded positive just below
 	if v < 0 {

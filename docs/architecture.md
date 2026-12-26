@@ -111,9 +111,11 @@ numbers are now verified against a real export ([#61](https://github.com/Jolls/d
 but the writer stays schema-11-only by design (every Anki version can read it, so there is no
 compatibility reason to emit schema 18). `Export`
 (db -> IR) and `Write`/`WriteFile` (IR -> `.apkg`) mirror `Import`/`Read` in reverse: each row
-reuses its original `anki_id` when one was imported and synthesises one otherwise (a note's or
-deck's creation timestamp in milliseconds, or a fold of its own UUID when no timestamp column
-exists), and `deriveCardScheduling` reconstructs Anki's `type`/`queue`/`due` triple from
+keeps its original `anki_id` when one was imported and no earlier row in the package has it, and
+otherwise takes the first free id counting up from its own creation or review time in milliseconds,
+or from a fold of its UUID when no timestamp column exists
+([#354](https://github.com/Jolls/deckshare/issues/354)). The media files the exported notes and note
+types use go in with it. `deriveCardScheduling` reconstructs Anki's `type`/`queue`/`due` triple from
 `user_card_state` plus go-fsrs's `State` (which shares Anki's 0–3 numbering for new/learning/
 review/relearning). Export is lossy in one direction by construction (apkg-format.md's Export
 section): a shared deck's other reviewers' progress cannot fit in a single Anki collection, so

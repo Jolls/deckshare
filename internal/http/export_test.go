@@ -2,8 +2,11 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -116,5 +119,77 @@ func TestExportFilename(t *testing.T) {
 
 	if got := exportFilename(strings.Repeat("x", 200)); len(got) > 85 {
 		t.Errorf("exportFilename(200 chars) = %q (len %d), want <= 85", got, len(got))
+	}
+}
+
+// The fixture's 14 images go in through /import and must come back out of the deck that uses them.
+func TestExportRoute_IncludesMedia(t *testing.T) {
+	tx := beginTx(t)
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	cookie := loginCookie(t, tx, a, testEmail(), "correct-horse-battery")
+	fixture, err := apkg.ReadFile(mathFixture, apkg.DefaultArchiveLimits())
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	shas := map[string]string{}
+	for _, m := range fixture.Media {
+		shas[m.Filename] = m.SHA256
+	}
+
+	w := doUploadRequest(t, handler, "/import", "file", "m.apkg", readMathFixture(t), cookie, "http://example.com")
+	w = doRequest(handler, "GET", w.Header().Get("Location")+"/export", "", cookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("export status = %d, body=%s", w.Code, w.Body.String())
+	}
+	if got, want := w.Header().Get("Content-Length"), strconv.Itoa(w.Body.Len()); got != want {
+		t.Errorf("Content-Length = %q, want %q", got, want)
+	}
+	col, err := apkg.Read(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()), apkg.DefaultArchiveLimits())
+	if err != nil {
+		t.Fatalf("re-reading the exported package: %v", err)
+	}
+	if len(col.Media) != len(fixture.Media) {
+		t.Errorf("exported %d media files, want %d", len(col.Media), len(fixture.Media))
+	}
+	for _, m := range col.Media {
+		if m.SHA256 != shas[m.Filename] {
+			t.Errorf("%s: sha256 = %s, want %s", m.Filename, m.SHA256, shas[m.Filename])
+		}
+	}
+}
+
+func TestBuildPackage_TooLarge(t *testing.T) {
+	col, err := apkg.ReadFile(mathFixture, apkg.DefaultArchiveLimits())
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	w := httptest.NewRecorder()
+	if pkg := buildPackage(w, httptest.NewRequest("GET", "/decks/x/export", nil), col, "x.apkg", 1024); pkg != nil {
+		pkg.remove()
+		t.Error("an oversize package was built")
+	}
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("status = %d, want 422", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "Too big to export") {
+		t.Errorf("body = %q", w.Body.String())
+	}
+	if w.Header().Get("Content-Disposition") != "" {
+		t.Error("an oversize export was offered as a download")
+	}
+}
+
+// Nobody is waiting for a cancelled export, and it would hold one of the few slots.
+func TestBuildPackage_Cancelled(t *testing.T) {
+	col, err := apkg.ReadFile(mathFixture, apkg.DefaultArchiveLimits())
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := httptest.NewRequest("GET", "/decks/x/export", nil).WithContext(ctx)
+	if pkg := buildPackage(httptest.NewRecorder(), r, col, "x.apkg", maxExportBytes); pkg != nil {
+		pkg.remove()
+		t.Error("a package was built for a cancelled request")
 	}
 }
