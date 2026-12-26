@@ -4,6 +4,9 @@
   <a data-edit-note href="#" target="_blank" rel="noopener" role="button" class="outline btn-sm">Edit note</a>
 </p>
 <p class="shortcuts"><small>
-  <kbd>Space</kbd> show or hide the answer, <kbd>1</kbd> to <kbd>4</kbd> grade<span data-edit-shortcut hidden>, <kbd>E</kbd> edit the note</span>
+  <kbd>Space</kbd> show or hide the answer, <kbd>1</kbd> to <kbd>4</kbd> grade, <kbd>Z</kbd> or <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Z</kbd> undo<span data-edit-shortcut hidden>, <kbd>E</kbd> edit the note</span>
 </small></p>
+{{end}}
+{{define "undoControl"}}
+<p><button type="button" id="review-undo" class="outline btn-sm" disabled>Undo</button></p>
 {{end}}

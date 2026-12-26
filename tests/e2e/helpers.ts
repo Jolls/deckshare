@@ -63,3 +63,10 @@ export async function studyWith(page: Page, tag: string, notes: [string, string]
   await page.getByRole('button', { name: 'Study' }).click();
   await expect(page.locator('#review-stage')).toBeVisible();
 }
+
+// What the reviewer sees when the tab is switched away.
+export const hidePage = (page: Page) =>
+  page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
