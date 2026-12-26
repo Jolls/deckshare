@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -164,7 +165,7 @@ func TestBuildPackage_TooLarge(t *testing.T) {
 		t.Fatalf("ReadFile: %v", err)
 	}
 	w := httptest.NewRecorder()
-	if pkg := buildPackage(w, httptest.NewRequest("GET", "/decks/x/export", nil), col, "x.apkg", 1024); pkg != nil {
+	if pkg := buildPackage(w, httptest.NewRequest("GET", "/decks/x/export", nil), col, "x.apkg", 1024, ""); pkg != nil {
 		pkg.remove()
 		t.Error("an oversize package was built")
 	}
@@ -179,6 +180,49 @@ func TestBuildPackage_TooLarge(t *testing.T) {
 	}
 }
 
+func TestExportAllRoute(t *testing.T) {
+	tx := beginTx(t)
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	cookie := loginCookie(t, tx, a, testEmail(), "correct-horse-battery")
+	otherCookie := loginCookie(t, tx, a, testEmail(), "correct-horse-battery")
+	const button = `href="/decks/export"`
+
+	// Nothing to export: no button, and the URL goes back to the decks page.
+	if w := doRequest(handler, "GET", "/decks", "", cookie, ""); strings.Contains(w.Body.String(), button) {
+		t.Error("Export all decks shown to a user with no decks")
+	}
+	w := doRequest(handler, "GET", "/decks/export", "", cookie, "")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/decks" {
+		t.Errorf("no decks: status = %d, Location = %q, want 303 to /decks", w.Code, w.Header().Get("Location"))
+	}
+
+	for _, name := range []string{"One", "Two"} {
+		doRequest(handler, "POST", "/decks", "name="+name, cookie, "http://example.com")
+	}
+	doRequest(handler, "POST", "/decks", "name=Other", otherCookie, "http://example.com")
+	if w := doRequest(handler, "GET", "/decks", "", cookie, ""); !strings.Contains(w.Body.String(), button) {
+		t.Error("no Export all decks button")
+	}
+	w = doRequest(handler, "GET", "/decks/export", "", cookie, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Disposition"); got != `attachment; filename="all-decks.apkg"` {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	col, err := apkg.Read(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()), apkg.DefaultArchiveLimits())
+	if err != nil {
+		t.Fatalf("re-reading the exported package: %v", err)
+	}
+	names := map[string]bool{}
+	for _, d := range col.Decks {
+		names[d.Name] = true
+	}
+	if !maps.Equal(names, map[string]bool{"One": true, "Two": true}) {
+		t.Errorf("decks = %v, want One and Two", names)
+	}
+}
+
 // Nobody is waiting for a cancelled export, and it would hold one of the few slots.
 func TestBuildPackage_Cancelled(t *testing.T) {
 	col, err := apkg.ReadFile(mathFixture, apkg.DefaultArchiveLimits())
@@ -188,7 +232,7 @@ func TestBuildPackage_Cancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	r := httptest.NewRequest("GET", "/decks/x/export", nil).WithContext(ctx)
-	if pkg := buildPackage(httptest.NewRecorder(), r, col, "x.apkg", maxExportBytes); pkg != nil {
+	if pkg := buildPackage(httptest.NewRecorder(), r, col, "x.apkg", maxExportBytes, ""); pkg != nil {
 		pkg.remove()
 		t.Error("a package was built for a cancelled request")
 	}

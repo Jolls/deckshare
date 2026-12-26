@@ -23,24 +23,26 @@ type GetDeckForExportParams struct {
 	DeckID   pgtype.UUID
 }
 
-// Export (#59, wired to GET /decks/{id}/export by #140). Every statement here is called only from
-// internal/apkg/dbexport.go, and every one is scoped two ways at once:
+// Export (#59, #140, #84). Every statement here is called only from internal/apkg/dbexport.go. The first
+// two decide which decks are in the package: one deck the caller can view, or every deck they own. The
+// rest take those decks as deck_ids, and each is scoped two ways at once:
 //
-//   - by DECK -- one deck's content, not an owner's whole collection. The route is deck-scoped
-//     (docs/routes.md) and a caller exporting a deck shared with them has no business reading the
-//     owner's other decks. Card membership is the definition: a card is in the export iff its own
-//     cards.deck_id is this deck (architecture.md §20 -- cards.deck_id is authoritative, notes.deck_id
-//     is only the note's home deck), and a note is in iff it has such a card. Note types follow the
-//     notes, because Anki's package format cannot carry a note without its note type.
+//   - by DECK. Card membership is the definition: a card is in the export iff its own cards.deck_id is
+//     one of these decks (architecture.md §20 -- cards.deck_id is authoritative, notes.deck_id is only
+//     the note's home deck), and a note is in iff it has such a card. Note types follow the notes,
+//     because Anki's package format cannot carry a note without its note type.
 //
-//   - by CALLER -- deck_access, never owner_id (CLAUDE.md §9's "no cross-user reads without a
+//   - by CALLER -- deck_access, never owner_id alone (CLAUDE.md §9's "no cross-user reads without a
 //     deck_access row", "authorisation is explicit at the query layer"). The deck_access join is
-//     repeated on every statement rather than trusted to the handler or to GetDeckForExport alone;
-//     deck_access is primary-keyed (deck_id, user_id), so the join is a guard, never a fan-out.
+//     repeated on every statement rather than trusted to the first two; deck_access is primary-keyed
+//     (deck_id, user_id), so the join is a guard, never a fan-out.
 //
-// user_card_state/review_log are the caller's OWN rows on this deck's cards -- not the owner's. A
+// user_card_state/review_log are the caller's OWN rows on these decks' cards -- not the owner's. A
 // shared deck's other reviewers' progress is exactly what apkg-format.md's Export section says
 // cannot be represented in a single Anki collection.
+//
+// Note types and notes put the caller's own rows first: names and guids are unique only per owner, and
+// when two rows share one, the first keeps it (dbexport.go).
 func (q *Queries) GetDeckForExport(ctx context.Context, arg GetDeckForExportParams) (Deck, error) {
 	row := q.db.QueryRow(ctx, getDeckForExport, arg.CallerID, arg.DeckID)
 	var i Deck
@@ -57,20 +59,20 @@ func (q *Queries) GetDeckForExport(ctx context.Context, arg GetDeckForExportPara
 	return i, err
 }
 
-const listCardsForDeckExport = `-- name: ListCardsForDeckExport :many
+const listCardsForExport = `-- name: ListCardsForExport :many
 SELECT c.id, c.note_id, c.template_id, c.ordinal, c.deck_id, c.anki_id, c.import_due_position FROM cards c
-JOIN deck_access da ON da.deck_id = $1 AND da.user_id = $2 AND da.can_view
-WHERE c.deck_id = $1
+JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1 AND da.can_view
+WHERE c.deck_id = ANY($2::uuid[])
 ORDER BY c.id
 `
 
-type ListCardsForDeckExportParams struct {
-	DeckID   pgtype.UUID
+type ListCardsForExportParams struct {
 	CallerID pgtype.UUID
+	DeckIds  []pgtype.UUID
 }
 
-func (q *Queries) ListCardsForDeckExport(ctx context.Context, arg ListCardsForDeckExportParams) ([]Card, error) {
-	rows, err := q.db.Query(ctx, listCardsForDeckExport, arg.DeckID, arg.CallerID)
+func (q *Queries) ListCardsForExport(ctx context.Context, arg ListCardsForExportParams) ([]Card, error) {
+	rows, err := q.db.Query(ctx, listCardsForExport, arg.CallerID, arg.DeckIds)
 	if err != nil {
 		return nil, err
 	}
@@ -97,24 +99,24 @@ func (q *Queries) ListCardsForDeckExport(ctx context.Context, arg ListCardsForDe
 	return items, nil
 }
 
-const listFieldsForDeckExport = `-- name: ListFieldsForDeckExport :many
+const listFieldsForExport = `-- name: ListFieldsForExport :many
 SELECT f.id, f.note_type_id, f.ordinal, f.name, f.font, f.size, f.is_rtl, f.sticky FROM fields f
-JOIN deck_access da ON da.deck_id = $1 AND da.user_id = $2 AND da.can_view
 WHERE EXISTS (
     SELECT 1 FROM notes n
     JOIN cards c ON c.note_id = n.id
-    WHERE n.note_type_id = f.note_type_id AND c.deck_id = $1
+    JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1 AND da.can_view
+    WHERE n.note_type_id = f.note_type_id AND c.deck_id = ANY($2::uuid[])
 )
 ORDER BY f.note_type_id, f.ordinal
 `
 
-type ListFieldsForDeckExportParams struct {
-	DeckID   pgtype.UUID
+type ListFieldsForExportParams struct {
 	CallerID pgtype.UUID
+	DeckIds  []pgtype.UUID
 }
 
-func (q *Queries) ListFieldsForDeckExport(ctx context.Context, arg ListFieldsForDeckExportParams) ([]Field, error) {
-	rows, err := q.db.Query(ctx, listFieldsForDeckExport, arg.DeckID, arg.CallerID)
+func (q *Queries) ListFieldsForExport(ctx context.Context, arg ListFieldsForExportParams) ([]Field, error) {
+	rows, err := q.db.Query(ctx, listFieldsForExport, arg.CallerID, arg.DeckIds)
 	if err != nil {
 		return nil, err
 	}
@@ -142,21 +144,20 @@ func (q *Queries) ListFieldsForDeckExport(ctx context.Context, arg ListFieldsFor
 	return items, nil
 }
 
-const listMediaRefsForDeckExport = `-- name: ListMediaRefsForDeckExport :many
+const listMediaRefsForExport = `-- name: ListMediaRefsForExport :many
 SELECT mr.deck_id, mr.filename, mr.sha256 FROM media_refs mr
 JOIN deck_access da ON da.deck_id = mr.deck_id AND da.user_id = $1 AND da.can_view
-WHERE mr.deck_id = $2
-ORDER BY mr.filename
+WHERE mr.deck_id = ANY($2::uuid[])
 `
 
-type ListMediaRefsForDeckExportParams struct {
+type ListMediaRefsForExportParams struct {
 	CallerID pgtype.UUID
-	DeckID   pgtype.UUID
+	DeckIds  []pgtype.UUID
 }
 
-// Every file the deck has a ref to; dbexport.go keeps the ones the exported notes use.
-func (q *Queries) ListMediaRefsForDeckExport(ctx context.Context, arg ListMediaRefsForDeckExportParams) ([]MediaRef, error) {
-	rows, err := q.db.Query(ctx, listMediaRefsForDeckExport, arg.CallerID, arg.DeckID)
+// Every file the decks have a ref to; exportmedia.go keeps the ones the exported notes use.
+func (q *Queries) ListMediaRefsForExport(ctx context.Context, arg ListMediaRefsForExportParams) ([]MediaRef, error) {
+	rows, err := q.db.Query(ctx, listMediaRefsForExport, arg.CallerID, arg.DeckIds)
 	if err != nil {
 		return nil, err
 	}
@@ -175,24 +176,24 @@ func (q *Queries) ListMediaRefsForDeckExport(ctx context.Context, arg ListMediaR
 	return items, nil
 }
 
-const listNoteTypesForDeckExport = `-- name: ListNoteTypesForDeckExport :many
+const listNoteTypesForExport = `-- name: ListNoteTypesForExport :many
 SELECT nt.id, nt.owner_id, nt.name, nt.css, nt.is_cloze, nt.sort_field_idx, nt.anki_id FROM note_types nt
-JOIN deck_access da ON da.deck_id = $1 AND da.user_id = $2 AND da.can_view
 WHERE EXISTS (
     SELECT 1 FROM notes n
     JOIN cards c ON c.note_id = n.id
-    WHERE n.note_type_id = nt.id AND c.deck_id = $1
+    JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1 AND da.can_view
+    WHERE n.note_type_id = nt.id AND c.deck_id = ANY($2::uuid[])
 )
-ORDER BY nt.id
+ORDER BY (nt.owner_id <> $1), nt.id
 `
 
-type ListNoteTypesForDeckExportParams struct {
-	DeckID   pgtype.UUID
+type ListNoteTypesForExportParams struct {
 	CallerID pgtype.UUID
+	DeckIds  []pgtype.UUID
 }
 
-func (q *Queries) ListNoteTypesForDeckExport(ctx context.Context, arg ListNoteTypesForDeckExportParams) ([]NoteType, error) {
-	rows, err := q.db.Query(ctx, listNoteTypesForDeckExport, arg.DeckID, arg.CallerID)
+func (q *Queries) ListNoteTypesForExport(ctx context.Context, arg ListNoteTypesForExportParams) ([]NoteType, error) {
+	rows, err := q.db.Query(ctx, listNoteTypesForExport, arg.CallerID, arg.DeckIds)
 	if err != nil {
 		return nil, err
 	}
@@ -219,20 +220,23 @@ func (q *Queries) ListNoteTypesForDeckExport(ctx context.Context, arg ListNoteTy
 	return items, nil
 }
 
-const listNotesForDeckExport = `-- name: ListNotesForDeckExport :many
+const listNotesForExport = `-- name: ListNotesForExport :many
 SELECT n.id, n.guid, n.owner_id, n.note_type_id, n.deck_id, n.fields, n.tags, n.checksum, n.created_at, n.modified_at, n.anki_id, n.release_day FROM notes n
-JOIN deck_access da ON da.deck_id = $1 AND da.user_id = $2 AND da.can_view
-WHERE EXISTS (SELECT 1 FROM cards c WHERE c.note_id = n.id AND c.deck_id = $1)
-ORDER BY n.id
+WHERE EXISTS (
+    SELECT 1 FROM cards c
+    JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1 AND da.can_view
+    WHERE c.note_id = n.id AND c.deck_id = ANY($2::uuid[])
+)
+ORDER BY (n.owner_id <> $1), n.id
 `
 
-type ListNotesForDeckExportParams struct {
-	DeckID   pgtype.UUID
+type ListNotesForExportParams struct {
 	CallerID pgtype.UUID
+	DeckIds  []pgtype.UUID
 }
 
-func (q *Queries) ListNotesForDeckExport(ctx context.Context, arg ListNotesForDeckExportParams) ([]Note, error) {
-	rows, err := q.db.Query(ctx, listNotesForDeckExport, arg.DeckID, arg.CallerID)
+func (q *Queries) ListNotesForExport(ctx context.Context, arg ListNotesForExportParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listNotesForExport, arg.CallerID, arg.DeckIds)
 	if err != nil {
 		return nil, err
 	}
@@ -264,21 +268,102 @@ func (q *Queries) ListNotesForDeckExport(ctx context.Context, arg ListNotesForDe
 	return items, nil
 }
 
-const listReviewLogForDeckExport = `-- name: ListReviewLogForDeckExport :many
-SELECT rl.id, rl.user_id, rl.card_id, rl.rating, rl.reviewed_at, rl.duration_ms, rl.state_before, rl.learning_steps_before, rl.stability_before, rl.difficulty_before, rl.elapsed_days_before, rl.scheduled_days_after, rl.fsrs_version, rl.review_kind, rl.anki_id FROM review_log rl
-JOIN cards c ON c.id = rl.card_id
-JOIN deck_access da ON da.deck_id = $1 AND da.user_id = $2 AND da.can_view
-WHERE c.deck_id = $1 AND rl.user_id = $2
-ORDER BY rl.card_id, rl.reviewed_at
+const listOwnedDecksForExport = `-- name: ListOwnedDecksForExport :many
+SELECT d.id, d.owner_id, d.name, d.description, d.preset, d.created_at, d.modified_at, d.anki_id FROM decks d
+JOIN deck_access da ON da.deck_id = d.id AND da.user_id = $1 AND da.can_view
+WHERE d.owner_id = $1
+ORDER BY d.id
 `
 
-type ListReviewLogForDeckExportParams struct {
-	DeckID   pgtype.UUID
-	CallerID pgtype.UUID
+// Owned decks only (#84); decks shared with the caller are #355.
+func (q *Queries) ListOwnedDecksForExport(ctx context.Context, callerID pgtype.UUID) ([]Deck, error) {
+	rows, err := q.db.Query(ctx, listOwnedDecksForExport, callerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Deck
+	for rows.Next() {
+		var i Deck
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Description,
+			&i.Preset,
+			&i.CreatedAt,
+			&i.ModifiedAt,
+			&i.AnkiID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-func (q *Queries) ListReviewLogForDeckExport(ctx context.Context, arg ListReviewLogForDeckExportParams) ([]ReviewLog, error) {
-	rows, err := q.db.Query(ctx, listReviewLogForDeckExport, arg.DeckID, arg.CallerID)
+const listOwnedNoteTypesForExport = `-- name: ListOwnedNoteTypesForExport :many
+SELECT nt.name, nt.is_cloze,
+       ARRAY(SELECT f.name FROM fields f WHERE f.note_type_id = nt.id ORDER BY f.ordinal)::text[] AS fields,
+       ARRAY(SELECT t.qfmt FROM templates t WHERE t.note_type_id = nt.id ORDER BY t.ordinal)::text[] AS qfmts,
+       ARRAY(SELECT t.afmt FROM templates t WHERE t.note_type_id = nt.id ORDER BY t.ordinal)::text[] AS afmts
+FROM note_types nt
+WHERE nt.owner_id = $1
+`
+
+type ListOwnedNoteTypesForExportRow struct {
+	Name    string
+	IsCloze bool
+	Fields  []string
+	Qfmts   []string
+	Afmts   []string
+}
+
+// All the caller's note types, exported or not, with what tells two of one name apart.
+func (q *Queries) ListOwnedNoteTypesForExport(ctx context.Context, callerID pgtype.UUID) ([]ListOwnedNoteTypesForExportRow, error) {
+	rows, err := q.db.Query(ctx, listOwnedNoteTypesForExport, callerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOwnedNoteTypesForExportRow
+	for rows.Next() {
+		var i ListOwnedNoteTypesForExportRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.IsCloze,
+			&i.Fields,
+			&i.Qfmts,
+			&i.Afmts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReviewLogForExport = `-- name: ListReviewLogForExport :many
+SELECT rl.id, rl.user_id, rl.card_id, rl.rating, rl.reviewed_at, rl.duration_ms, rl.state_before, rl.learning_steps_before, rl.stability_before, rl.difficulty_before, rl.elapsed_days_before, rl.scheduled_days_after, rl.fsrs_version, rl.review_kind, rl.anki_id FROM review_log rl
+JOIN cards c ON c.id = rl.card_id
+JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1 AND da.can_view
+WHERE c.deck_id = ANY($2::uuid[]) AND rl.user_id = $1
+ORDER BY rl.card_id, rl.reviewed_at, rl.id
+`
+
+type ListReviewLogForExportParams struct {
+	CallerID pgtype.UUID
+	DeckIds  []pgtype.UUID
+}
+
+func (q *Queries) ListReviewLogForExport(ctx context.Context, arg ListReviewLogForExportParams) ([]ReviewLog, error) {
+	rows, err := q.db.Query(ctx, listReviewLogForExport, arg.CallerID, arg.DeckIds)
 	if err != nil {
 		return nil, err
 	}
@@ -313,24 +398,24 @@ func (q *Queries) ListReviewLogForDeckExport(ctx context.Context, arg ListReview
 	return items, nil
 }
 
-const listTemplatesForDeckExport = `-- name: ListTemplatesForDeckExport :many
+const listTemplatesForExport = `-- name: ListTemplatesForExport :many
 SELECT t.id, t.note_type_id, t.ordinal, t.name, t.qfmt, t.afmt, t.browser_qfmt, t.browser_afmt FROM templates t
-JOIN deck_access da ON da.deck_id = $1 AND da.user_id = $2 AND da.can_view
 WHERE EXISTS (
     SELECT 1 FROM notes n
     JOIN cards c ON c.note_id = n.id
-    WHERE n.note_type_id = t.note_type_id AND c.deck_id = $1
+    JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1 AND da.can_view
+    WHERE n.note_type_id = t.note_type_id AND c.deck_id = ANY($2::uuid[])
 )
 ORDER BY t.note_type_id, t.ordinal
 `
 
-type ListTemplatesForDeckExportParams struct {
-	DeckID   pgtype.UUID
+type ListTemplatesForExportParams struct {
 	CallerID pgtype.UUID
+	DeckIds  []pgtype.UUID
 }
 
-func (q *Queries) ListTemplatesForDeckExport(ctx context.Context, arg ListTemplatesForDeckExportParams) ([]Template, error) {
-	rows, err := q.db.Query(ctx, listTemplatesForDeckExport, arg.DeckID, arg.CallerID)
+func (q *Queries) ListTemplatesForExport(ctx context.Context, arg ListTemplatesForExportParams) ([]Template, error) {
+	rows, err := q.db.Query(ctx, listTemplatesForExport, arg.CallerID, arg.DeckIds)
 	if err != nil {
 		return nil, err
 	}
@@ -358,20 +443,20 @@ func (q *Queries) ListTemplatesForDeckExport(ctx context.Context, arg ListTempla
 	return items, nil
 }
 
-const listUserCardStateForDeckExport = `-- name: ListUserCardStateForDeckExport :many
+const listUserCardStateForExport = `-- name: ListUserCardStateForExport :many
 SELECT ucs.user_id, ucs.card_id, ucs.due, ucs.stability, ucs.difficulty, ucs.state, ucs.reps, ucs.lapses, ucs.elapsed_days, ucs.scheduled_days, ucs.learning_steps, ucs.last_review, ucs.suspended, ucs.buried_until, ucs.flag FROM user_card_state ucs
 JOIN cards c ON c.id = ucs.card_id
-JOIN deck_access da ON da.deck_id = $1 AND da.user_id = $2 AND da.can_view
-WHERE c.deck_id = $1 AND ucs.user_id = $2
+JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1 AND da.can_view
+WHERE c.deck_id = ANY($2::uuid[]) AND ucs.user_id = $1
 `
 
-type ListUserCardStateForDeckExportParams struct {
-	DeckID   pgtype.UUID
+type ListUserCardStateForExportParams struct {
 	CallerID pgtype.UUID
+	DeckIds  []pgtype.UUID
 }
 
-func (q *Queries) ListUserCardStateForDeckExport(ctx context.Context, arg ListUserCardStateForDeckExportParams) ([]UserCardState, error) {
-	rows, err := q.db.Query(ctx, listUserCardStateForDeckExport, arg.DeckID, arg.CallerID)
+func (q *Queries) ListUserCardStateForExport(ctx context.Context, arg ListUserCardStateForExportParams) ([]UserCardState, error) {
+	rows, err := q.db.Query(ctx, listUserCardStateForExport, arg.CallerID, arg.DeckIds)
 	if err != nil {
 		return nil, err
 	}

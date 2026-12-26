@@ -7,6 +7,7 @@
     <a href="/notes" role="button" class="outline btn-sm">Browse notes</a>
     <a href="/note-types" role="button" class="outline btn-sm">Note types</a>
     <a href="/import" role="button" class="outline btn-sm">Import</a>
+    {{if .OwnsDeck}}<a href="/decks/export" role="button" class="outline btn-sm" title="One .apkg file with every deck you own and your progress. Decks shared with you are not included.">Export all decks</a>{{end}}
 </nav>
 
 {{with .Streak}}

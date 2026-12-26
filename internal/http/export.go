@@ -57,10 +57,11 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 }
 
 // registerExportRoutes wires GET /decks/{id}/export (docs/routes.md): one deck's content plus the
-// CALLER's own progress on it, serialised db -> IR -> .apkg and sent as a download. can_view, not
-// can_edit_* -- exporting reads the deck, it does not change it. Authorisation is enforced inside
-// apkg.Export's queries (export.sql's deck_access joins, CLAUDE.md §9); no access surfaces here as
-// a wrapped pgx.ErrNoRows and collapses to 404, the same as every other deck route.
+// CALLER's own progress on it, serialised db -> IR -> .apkg and sent as a download; and
+// GET /decks/export, the same for every deck the caller owns (#84). can_view, not can_edit_* --
+// exporting reads the deck, it does not change it. Authorisation is enforced inside apkg's queries
+// (export.sql's deck_access joins, CLAUDE.md §9); no access surfaces here as a wrapped
+// pgx.ErrNoRows and collapses to 404, the same as every other deck route.
 func registerExportRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]*template.Template, blobs *media.Store, now func() time.Time, slots chan struct{}) {
 	downloads := make(chan struct{}, maxDownloads)
 	mux.Handle("GET /decks/{id}/export", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +71,6 @@ func registerExportRoutes(mux *http.ServeMux, store db.Beginner, pages map[strin
 			notFoundPage(w, pages, user)
 			return
 		}
-
 		endDownload, ok := acquireSlot(w, downloads)
 		if !ok {
 			return
@@ -78,28 +78,68 @@ func registerExportRoutes(mux *http.ServeMux, store db.Beginner, pages map[strin
 		defer endDownload()
 		var pkg *packageFile
 		withSlot(w, slots, func() {
-			exportCtx, cancel := context.WithTimeout(r.Context(), exportTimeout)
-			defer cancel()
-
-			// The snapshot ends here: apkg.Write reads the media files, which can be hundreds of MB,
-			// and must not hold a transaction open while it does.
-			var col *apkg.IrCollection
-			err := db.ReadSnapshot(exportCtx, store, func(tx db.DBTX) error {
-				var err error
-				col, err = apkg.Export(exportCtx, tx, deckID, user.ID, now(), blobs)
-				return err
+			col, ok := readExport(w, r, store, pages, func(ctx context.Context, tx db.DBTX) (*apkg.IrCollection, error) {
+				return apkg.Export(ctx, tx, deckID, user.ID, now(), blobs)
 			})
-			if handleQueryErrPage(w, r, pages, user, err) {
-				return
+			if ok {
+				pkg = buildPackage(w, r, col, exportFilename(col.Decks[0].Name), maxExportBytes, "")
 			}
-			for _, warning := range col.Warnings {
-				slog.Warn("export", "deck_id", deckID.String(), "user_id", user.ID.String(), "warning", warning)
-			}
-
-			pkg = buildPackage(w, r, col, exportFilename(col.Decks[0].Name), maxExportBytes)
 		})
 		sendPackage(w, r, pkg)
 	})))
+
+	mux.Handle("GET /decks/export", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := auth.UserFromContext(r.Context())
+		endDownload, ok := acquireSlot(w, downloads)
+		if !ok {
+			return
+		}
+		defer endDownload()
+		var pkg *packageFile
+		withSlot(w, slots, func() {
+			col, ok := readExport(w, r, store, pages, func(ctx context.Context, tx db.DBTX) (*apkg.IrCollection, error) {
+				return apkg.ExportOwned(ctx, tx, user.ID, now(), blobs)
+			})
+			if !ok {
+				return
+			}
+			if len(col.Decks) == 0 { // the button is hidden, so only a typed or stale URL gets here
+				http.Redirect(w, r, "/decks", http.StatusSeeOther)
+				return
+			}
+			pkg = buildPackage(w, r, col, "all-decks.apkg", maxExportBytes, " Export your decks one at a time from their own pages instead.")
+		})
+		sendPackage(w, r, pkg)
+	})))
+}
+
+// readExport runs export in one snapshot, writing the error response and reporting false if it fails.
+// The snapshot ends here: apkg.Write reads the media files, which can be hundreds of MB, and must not
+// hold a transaction open while it does.
+func readExport(w http.ResponseWriter, r *http.Request, store db.Beginner, pages map[string]*template.Template,
+	export func(context.Context, db.DBTX) (*apkg.IrCollection, error)) (*apkg.IrCollection, bool) {
+	user, _ := auth.UserFromContext(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), exportTimeout)
+	defer cancel()
+	var col *apkg.IrCollection
+	err := db.ReadSnapshot(ctx, store, func(tx db.DBTX) error {
+		var err error
+		col, err = export(ctx, tx)
+		return err
+	})
+	var clash *apkg.MediaClashError
+	if errors.As(err, &clash) {
+		http.Error(w, fmt.Sprintf("Two of your decks use different files named %q, and one of them can't be renamed. Export those decks one at a time from their own pages instead.", clash.Name),
+			http.StatusUnprocessableEntity)
+		return nil, false
+	}
+	if handleQueryErrPage(w, r, pages, user, err) {
+		return nil, false
+	}
+	for _, warning := range col.Warnings {
+		slog.Warn("export", "path", r.URL.Path, "user_id", user.ID.String(), "warning", warning)
+	}
+	return col, true
 }
 
 // packageFile is a finished package in a temp file, ready to send.
@@ -114,11 +154,11 @@ func (p *packageFile) remove() {
 	_ = os.Remove(p.Name())
 }
 
-// buildPackage writes col as a .apkg to a temp file, or answers 422 if it would be over maxBytes. It
-// returns nil once it has answered with an error. A temp file rather than straight into w: a Write failure
-// partway through would otherwise land after the 200 and the Content-Disposition, leaving the browser a
-// truncated .apkg it believes is complete.
-func buildPackage(w http.ResponseWriter, r *http.Request, col *apkg.IrCollection, name string, maxBytes int64) *packageFile {
+// buildPackage writes col as a .apkg to a temp file, or answers 422 if it would be over maxBytes, with
+// tooBigHint added to the message. It returns nil once it has answered with an error. A temp file rather
+// than straight into w: a Write failure partway through would otherwise land after the 200 and the
+// Content-Disposition, leaving the browser a truncated .apkg it believes is complete.
+func buildPackage(w http.ResponseWriter, r *http.Request, col *apkg.IrCollection, name string, maxBytes int64, tooBigHint string) *packageFile {
 	f, err := os.CreateTemp("", "deckshare-export-*")
 	if err != nil {
 		serverError(w, r, fmt.Errorf("create export file: %w", err))
@@ -140,7 +180,7 @@ func buildPackage(w http.ResponseWriter, r *http.Request, col *apkg.IrCollection
 		if errors.Is(err, errExportTooLarge) {
 			user, _ := auth.UserFromContext(r.Context())
 			slog.Warn("export over size ceiling", "path", r.URL.Path, "user_id", user.ID.String(), "limit_bytes", maxBytes)
-			http.Error(w, fmt.Sprintf("Too big to export: with its images and audio the file would be over the %d MB limit.", maxBytes>>20),
+			http.Error(w, fmt.Sprintf("Too big to export: with its images and audio the file would be over the %d MB limit.", maxBytes>>20)+tooBigHint,
 				http.StatusUnprocessableEntity)
 			return nil
 		}

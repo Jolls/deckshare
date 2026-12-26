@@ -137,8 +137,10 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			return
 		}
 		presets := make(map[pgtype.UUID][]byte, len(decks))
+		ownsDeck := false
 		for _, d := range decks {
 			presets[d.ID] = d.Preset
+			ownsDeck = ownsDeck || d.OwnerID == user.ID
 		}
 		counts, totalLeft, err := userQueueCounts(r.Context(), q, user.ID, presets, window, n)
 		if err != nil {
@@ -152,6 +154,7 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 		}
 		render(w, pages["decks"], http.StatusOK, map[string]any{
 			"User": user, "Rows": deckTree(decks), "Counts": counts, "TotalLeft": totalLeft, "Streak": streak,
+			"OwnsDeck": ownsDeck,
 		})
 	})))
 

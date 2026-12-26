@@ -183,3 +183,27 @@ func TestMediaNamesIn(t *testing.T) {
 		t.Errorf("plain text: MediaNamesIn = %q, want none", got)
 	}
 }
+
+// Everything but the name itself has to survive as it was, {{...}} inside a tag included.
+func TestRenameMediaRefs(t *testing.T) {
+	suffix := func(name string) (string, bool) {
+		s, ok := map[string]string{"cat.jpg": "-2", "my cat.jpg": "-2", "a&b.mp3": "-2", "_f.ttf": "-2", "noext": "-2", "same.jpg": ""}[name]
+		return s, ok
+	}
+	tests := []struct{ name, in, want string }{
+		{"img", `<p>cat.jpg</p><IMG  class=x SRC='cat.jpg' alt="cat.jpg">`, `<p>cat.jpg</p><IMG  class=x SRC='cat-2.jpg' alt="cat.jpg">`},
+		{"escapes kept", `<img src="my%20cat.jpg">[sound:a&amp;b.mp3]`, `<img src="my%20cat-2.jpg">[sound:a&amp;b-2.mp3]`},
+		{"template tag", `<img {{#Big}}class="Big"{{/Big}} src="cat.jpg">{{Front}}`, `<img {{#Big}}class="Big"{{/Big}} src="cat-2.jpg">{{Front}}`},
+		{"css", `@font-face { src: url("_f.ttf") } .a { background: url(cat.jpg) }`, `@font-face { src: url("_f-2.ttf") } .a { background: url(cat-2.jpg) }`},
+		{"fragment kept", `@font-face { src: url('_f.ttf?#iefix') }`, `@font-face { src: url('_f-2.ttf?#iefix') }`},
+		{"no extension", `<img src="noext">`, `<img src="noext-2">`},
+		{"name kept", `<img src="same.jpg"><img src="other.jpg">`, `<img src="same.jpg"><img src="other.jpg">`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := RenameMediaRefs(tt.in, suffix); got != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}

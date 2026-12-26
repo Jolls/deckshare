@@ -6,7 +6,7 @@ import (
 )
 
 // packageConcurrency bounds how many whole-package requests (POST /import, GET
-// /decks/{id}/export) run at once. Each holds an entire .apkg in memory -- up to maxUploadBytes
+// /decks/{id}/export, GET /decks/export) run at once. Each holds an entire .apkg in memory -- up to maxUploadBytes
 // plus apkg.DefaultArchiveLimits' decompressed bytes on import, the exported rows on
 // export, whose package goes to a temp file (#354) -- so the slot count, not the request count,
 // bounds how many whole packages are in memory at once (#214). It does not bound one

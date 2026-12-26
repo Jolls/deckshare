@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -13,9 +15,9 @@ import (
 	"github.com/Jolls/deckshare/internal/media"
 )
 
-// Export reads ONE deck's decks/note types/notes/cards row set, plus callerID's own scheduling
+// Export reads one deck's decks/note types/notes/cards row set, plus callerID's own scheduling
 // state and review history on that deck's cards, into an IrCollection (db -> IR,
-// architecture.md §4). Must be called inside a transaction it does not own; it only reads.
+// architecture.md §4). It only reads; run it in one db.ReadSnapshot, so its statements agree.
 //
 // Deck-scoped and caller-scoped, matching GET /decks/{id}/export (docs/routes.md, #140): a
 // collaborator with can_view on someone else's shared deck exports that deck's content with
@@ -27,50 +29,70 @@ import (
 //
 // Media files are opened by Write, not here, so the caller can end its transaction first.
 func Export(ctx context.Context, tx db.DBTX, deckID, callerID pgtype.UUID, now time.Time, blobs *media.Store) (*IrCollection, error) {
-	q := db.New(tx)
-
-	deck, err := q.GetDeckForExport(ctx, db.GetDeckForExportParams{DeckID: deckID, CallerID: callerID})
+	deck, err := db.New(tx).GetDeckForExport(ctx, db.GetDeckForExportParams{DeckID: deckID, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: reading deck for export: %w", err)
 	}
-	noteTypeRows, err := q.ListNoteTypesForDeckExport(ctx, db.ListNoteTypesForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	return exportDecks(ctx, tx, []db.Deck{deck}, callerID, now, blobs)
+}
+
+// ExportOwned is Export for every deck callerID owns, in one package (#84). A caller who owns no deck
+// gets a collection with no Decks.
+func ExportOwned(ctx context.Context, tx db.DBTX, callerID pgtype.UUID, now time.Time, blobs *media.Store) (*IrCollection, error) {
+	decks, err := db.New(tx).ListOwnedDecksForExport(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("apkg: listing decks for export: %w", err)
+	}
+	return exportDecks(ctx, tx, decks, callerID, now, blobs)
+}
+
+func exportDecks(ctx context.Context, tx db.DBTX, deckRows []db.Deck, callerID pgtype.UUID, now time.Time, blobs *media.Store) (*IrCollection, error) {
+	q := db.New(tx)
+	deckIDs := make([]pgtype.UUID, len(deckRows))
+	for i, d := range deckRows {
+		deckIDs[i] = d.ID
+	}
+
+	noteTypeRows, err := q.ListNoteTypesForExport(ctx, db.ListNoteTypesForExportParams{DeckIds: deckIDs, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing note types for export: %w", err)
 	}
-	fieldRows, err := q.ListFieldsForDeckExport(ctx, db.ListFieldsForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	fieldRows, err := q.ListFieldsForExport(ctx, db.ListFieldsForExportParams{DeckIds: deckIDs, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing fields for export: %w", err)
 	}
-	templateRows, err := q.ListTemplatesForDeckExport(ctx, db.ListTemplatesForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	templateRows, err := q.ListTemplatesForExport(ctx, db.ListTemplatesForExportParams{DeckIds: deckIDs, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing templates for export: %w", err)
 	}
-	noteRows, err := q.ListNotesForDeckExport(ctx, db.ListNotesForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	noteRows, err := q.ListNotesForExport(ctx, db.ListNotesForExportParams{DeckIds: deckIDs, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing notes for export: %w", err)
 	}
-	cardRows, err := q.ListCardsForDeckExport(ctx, db.ListCardsForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	cardRows, err := q.ListCardsForExport(ctx, db.ListCardsForExportParams{DeckIds: deckIDs, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing cards for export: %w", err)
 	}
-	stateRows, err := q.ListUserCardStateForDeckExport(ctx, db.ListUserCardStateForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	stateRows, err := q.ListUserCardStateForExport(ctx, db.ListUserCardStateForExportParams{DeckIds: deckIDs, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing scheduling state for export: %w", err)
 	}
-	reviewRows, err := q.ListReviewLogForDeckExport(ctx, db.ListReviewLogForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	reviewRows, err := q.ListReviewLogForExport(ctx, db.ListReviewLogForExportParams{DeckIds: deckIDs, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing review history for export: %w", err)
 	}
-	mediaRows, err := q.ListMediaRefsForDeckExport(ctx, db.ListMediaRefsForDeckExportParams{DeckID: deckID, CallerID: callerID})
+	mediaRows, err := q.ListMediaRefsForExport(ctx, db.ListMediaRefsForExportParams{DeckIds: deckIDs, CallerID: callerID})
 	if err != nil {
 		return nil, fmt.Errorf("apkg: listing media for export: %w", err)
 	}
 
-	deckAnkiID := deck.CreatedAt.Time.UnixMilli()
-	if deck.AnkiID.Valid {
-		deckAnkiID = deck.AnkiID.Int64
+	deckAnkiIDs := uniqueAnkiIDs(deckRows, func(d db.Deck) (pgtype.Int8, int64) { return d.AnkiID, d.CreatedAt.Time.UnixMilli() })
+	deckAnkiID := make(map[pgtype.UUID]int64, len(deckRows))
+	decks := make([]IrDeck, len(deckRows))
+	for i, d := range deckRows {
+		deckAnkiID[d.ID] = deckAnkiIDs[i]
+		decks[i] = IrDeck{AnkiID: deckAnkiIDs[i], Name: d.Name, Description: d.Description}
 	}
-	decks := []IrDeck{{AnkiID: deckAnkiID, Name: deck.Name, Description: deck.Description}}
 
 	noteTypeIDs := uniqueAnkiIDs(noteTypeRows, func(nt db.NoteType) (pgtype.Int8, int64) { return nt.AnkiID, uuidFallbackID(nt.ID) })
 	noteTypeAnkiID := make(map[pgtype.UUID]int64, len(noteTypeRows))
@@ -107,6 +129,7 @@ func Export(ctx context.Context, tx db.DBTX, deckID, callerID pgtype.UUID, now t
 	noteIDs := uniqueAnkiIDs(noteRows, func(n db.Note) (pgtype.Int8, int64) { return n.AnkiID, n.CreatedAt.Time.UnixMilli() })
 	noteAnkiID := make(map[pgtype.UUID]int64, len(noteRows))
 	notes := make([]IrNote, 0, len(noteRows))
+	guids := make(map[string]bool, len(noteRows))
 	for i, n := range noteRows {
 		id := noteIDs[i]
 		noteAnkiID[n.ID] = id
@@ -114,15 +137,17 @@ func Export(ctx context.Context, tx db.DBTX, deckID, callerID pgtype.UUID, now t
 		if err := json.Unmarshal(n.Fields, &fields); err != nil {
 			return nil, fmt.Errorf("apkg: decoding fields of note %q: %w", n.Guid, err)
 		}
+		// Guids are unique per owner, and a deck can hold cards of a collaborator's note. Two notes
+		// with one guid would be merged by the next import.
+		guid := n.Guid
+		if guids[guid] {
+			guid = n.ID.String()
+		}
+		guids[guid] = true
 		notes = append(notes, IrNote{
-			AnkiID: id, Guid: n.Guid, NoteTypeAnkiID: noteTypeAnkiID[n.NoteTypeID],
+			AnkiID: id, Guid: guid, NoteTypeAnkiID: noteTypeAnkiID[n.NoteTypeID],
 			Fields: fields, Tags: append([]string(nil), n.Tags...), Checksum: n.Checksum,
 			Created: n.CreatedAt.Time.UTC(), Modified: n.ModifiedAt.Time.UTC(),
-			// The package contains exactly one deck, so that is the only home deck a note can
-			// have here. Notably NOT n.DeckID: a note whose cards span decks keeps its home deck
-			// elsewhere, and dbwrite.go's importNotes SKIPS any note whose home deck does not
-			// resolve in the package.
-			HomeDeckAnkiID: deckAnkiID,
 		})
 	}
 
@@ -135,16 +160,16 @@ func Export(ctx context.Context, tx db.DBTX, deckID, callerID pgtype.UUID, now t
 	cardAnkiID := make(map[pgtype.UUID]int64, len(cardRows))
 	cards := make([]IrCard, 0, len(cardRows))
 	var reviewDueAts []time.Time
-	var position int32
+	position := make(map[pgtype.UUID]int32, len(deckRows))
 	for i, c := range cardRows {
 		id := cardIDs[i]
 		cardAnkiID[c.ID] = id
-		position++
+		position[c.DeckID]++
 
 		// A card's queue position (#82: Anki's on import; #240: deck max + 1 on creation) exports
 		// as itself, round-tripping the order the user actually saw. Only a card still carrying
-		// NULL -- one that was not new in Anki when imported -- falls back to export row order.
-		cardPosition := position
+		// NULL -- one that was not new in Anki when imported -- falls back to its place in the deck.
+		cardPosition := position[c.DeckID]
 		if c.ImportDuePosition.Valid {
 			cardPosition = c.ImportDuePosition.Int32
 		}
@@ -156,7 +181,7 @@ func Export(ctx context.Context, tx db.DBTX, deckID, callerID pgtype.UUID, now t
 		}
 
 		cards = append(cards, IrCard{
-			AnkiID: id, NoteAnkiID: noteAnkiID[c.NoteID], DeckAnkiID: deckAnkiID,
+			AnkiID: id, NoteAnkiID: noteAnkiID[c.NoteID], DeckAnkiID: deckAnkiID[c.DeckID],
 			Ordinal: c.Ordinal, Type: sched.Type, Queue: sched.Queue, Due: sched.Due,
 			IntervalSeconds: sched.IntervalSeconds, Factor: ankiDefaultFactor,
 			Reps: sched.Reps, Lapses: sched.Lapses, Flag: sched.Flag,
@@ -181,20 +206,81 @@ func Export(ctx context.Context, tx db.DBTX, deckID, callerID pgtype.UUID, now t
 		})
 	}
 
-	files := make(map[string]string, len(mediaRows))
+	files := make(map[int64]map[string]string, len(deckRows))
 	for _, m := range mediaRows {
-		files[m.Filename] = m.Sha256
-	}
-	mediaFiles, warnings, err := exportMedia(files, noteTypes, notes, blobs)
-	if err != nil {
-		return nil, err
+		id := deckAnkiID[m.DeckID]
+		if files[id] == nil {
+			files[id] = map[string]string{}
+		}
+		files[id][m.Filename] = m.Sha256
 	}
 
-	return &IrCollection{
+	col := &IrCollection{
 		Crt: crt, SchemaVersion: 11,
 		NoteTypes: noteTypes, Decks: decks, Notes: notes, Cards: cards, Reviews: reviews,
-		Media: mediaFiles, Warnings: warnings,
-	}, nil
+	}
+	// From the cards, as the reader does it, and not from notes.deck_id: that deck may not be in the
+	// package, and importNotes skips a note whose home deck isn't.
+	col.Warnings = resolveHomeDecks(col.Notes, col.Cards)
+	firstFields := make([]string, len(col.Notes))
+	for i, n := range col.Notes {
+		firstFields[i] = strings.Join(n.Fields[:min(1, len(n.Fields))], "")
+	}
+	if err := addMedia(col, files, blobs); err != nil {
+		return nil, err
+	}
+	for i, n := range col.Notes {
+		if len(n.Fields) > 0 && n.Fields[0] != firstFields[i] { // a renamed file; csum covers this field
+			col.Notes[i].Checksum = db.ComputeNoteChecksum(n.Fields[0])
+		}
+	}
+	owned, err := q.ListOwnedNoteTypesForExport(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("apkg: listing the caller's note types for export: %w", err)
+	}
+	foreign := map[int64]bool{}
+	for i, nt := range noteTypeRows {
+		foreign[noteTypeIDs[i]] = nt.OwnerID != callerID
+	}
+	uniqueNoteTypeNames(col.NoteTypes, foreign, owned)
+	return col, nil
+}
+
+// uniqueNoteTypeNames numbers a name that would make an import merge two note types, since it matches them
+// by name: "Basic", "Basic (2)". That is a name used twice in the package, or one that a collaborator's note
+// type (foreign, by id) shares with a different one of the caller's. owned is all the caller's note types,
+// and a new name is never one of theirs.
+func uniqueNoteTypeNames(noteTypes []IrNoteType, foreign map[int64]bool, owned []db.ListOwnedNoteTypesForExportRow) {
+	used := make(map[string]bool, len(noteTypes)+len(owned))
+	ownedByName := make(map[string]db.ListOwnedNoteTypesForExportRow, len(owned))
+	for _, o := range owned {
+		used[o.Name] = true
+		ownedByName[o.Name] = o
+	}
+	for _, nt := range noteTypes {
+		used[nt.Name] = true
+	}
+	seen := make(map[string]bool, len(noteTypes))
+	for i := range noteTypes {
+		nt := &noteTypes[i]
+		name := nt.Name
+		own, taken := ownedByName[name]
+		if seen[name] || (foreign[nt.AnkiID] && taken && !sameNoteType(*nt, own)) {
+			for n := 2; used[nt.Name]; n++ {
+				nt.Name = fmt.Sprintf("%s (%d)", name, n)
+			}
+			used[nt.Name] = true
+		}
+		seen[name] = true
+	}
+}
+
+// sameNoteType reports whether notes of nt would look the same under the caller's own note type.
+func sameNoteType(nt IrNoteType, own db.ListOwnedNoteTypesForExportRow) bool {
+	return nt.IsCloze == own.IsCloze &&
+		slices.EqualFunc(nt.Fields, own.Fields, func(f IrField, name string) bool { return f.Name == name }) &&
+		slices.EqualFunc(nt.Templates, own.Qfmts, func(t IrTemplate, qfmt string) bool { return t.Qfmt == qfmt }) &&
+		slices.EqualFunc(nt.Templates, own.Afmts, func(t IrTemplate, afmt string) bool { return t.Afmt == afmt })
 }
 
 // cardScheduling is what deriveCardScheduling reconstructs from a (possibly absent)

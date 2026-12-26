@@ -316,8 +316,9 @@ with the multiuser seam cut through it: their `cards` row becomes our `user_card
 
 ## Export
 
-`db -> IR -> apkg` for one deck and one user, flattening that user's `user_card_state` back onto
-card rows (`GET /decks/{id}/export`, #140).
+`db -> IR -> apkg` for one user, flattening that user's `user_card_state` back onto card rows: one
+deck (`GET /decks/{id}/export`, #140) or every deck they own (`GET /decks/export`, #84). Always an
+`.apkg`: a `.colpkg` is expected to replace the whole collection on import.
 
 Lossy in that direction by definition — a shared deck's other users' progress cannot be
 represented in an Anki collection. That's fine and expected, but the UI should say so.
@@ -331,6 +332,18 @@ every file in the package. A file missing from the blob store is left out and lo
 **Ids.** Every note type, note, card and review has its own id. A row keeps its `anki_id` unless an
 earlier row in the package has the same one; the rest count up from a fallback until they find a free
 id. A review's id is also its time, so a clash moves it by a millisecond or more.
+
+**Several decks in one package** ([#84](https://github.com/Jolls/deckshare/issues/84)). Media names are per
+deck here and per package there. Where two decks hold different files under one name, the older deck's
+keeps it and the other gets part of its hash added (`cat-1a2b3c4d.jpg`), with the references in
+fields, templates and CSS changed to match. A note type both decks use is split if its templates or
+CSS name such a file. A reference that can't be changed this way (a name a template builds from
+pieces, a note with cards in both decks) refuses the export. Not followed: a reference inside a media
+file or built by a script. Names that differ only in case are treated as different. A
+collaborator's note whose guid is also the user's own note's in the package gets a new one, and so does
+the name of a collaborator's note type if the user has a different one of that name, since import would
+merge them. A reference to a file the note's own deck doesn't have is left as written, so it finds
+another deck's file if one has that name.
 
 **Size.** The package may be up to 500 MiB. It can still hold more than 5,000 files, or a file over
 100 MiB, which DeckShare's own import refuses.
