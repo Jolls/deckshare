@@ -141,7 +141,7 @@ func newTestHandlerWithSlots(t *testing.T, tx pgx.Tx, cfg auth.Config, slots cha
 	registerImportRoutes(mux, tx, pages, blobs, clock, slots)
 	registerExportRoutes(mux, tx, pages, blobs, clock, slots)
 	registerAIImportRoutes(mux, tx, pages)
-	return requestLog(securityHeaders(a.Middleware(captureUser(mux)))), a
+	return requestLog(securityHeaders(a.Middleware(captureUser(refuseOtherAccount(pages, mux))))), a
 }
 
 func loginCookie(t *testing.T, tx pgx.Tx, a *auth.Service, email, password string) *http.Cookie {
@@ -192,6 +192,7 @@ func TestRoutes_NoSession(t *testing.T) {
 		{"GET", "/notes", 303, "/login"},
 		{"GET", "/decks/00000000-0000-0000-0000-000000000000/export", 303, "/login"},
 		{"GET", "/decks/export", 303, "/login"},
+		{"GET", "/decks/export?shared=1", 303, "/login"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {

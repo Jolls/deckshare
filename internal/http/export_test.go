@@ -223,6 +223,59 @@ func TestExportAllRoute(t *testing.T) {
 	}
 }
 
+func TestExportSharedRoute(t *testing.T) {
+	tx := beginTx(t)
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	email := testEmail()
+	cookie := loginCookie(t, tx, a, email, "correct-horse-battery")
+	otherCookie := loginCookie(t, tx, a, testEmail(), "correct-horse-battery")
+	const button = `href="/decks/export?shared=1"`
+
+	w := doRequest(handler, "GET", "/decks/export?shared=1", "", cookie, "")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/decks" {
+		t.Errorf("no decks: status = %d, Location = %q, want 303 to /decks", w.Code, w.Header().Get("Location"))
+	}
+
+	doRequest(handler, "POST", "/decks", "name=Mine", cookie, "http://example.com")
+	w = doRequest(handler, "POST", "/decks", "name=Theirs", otherCookie, "http://example.com")
+	theirs := strings.TrimPrefix(w.Header().Get("Location"), "/decks/")
+	if w := doRequest(handler, "GET", "/decks", "", cookie, ""); strings.Contains(w.Body.String(), button) {
+		t.Error("Export with shared decks shown to a user with none")
+	}
+	grantViewer(t, tx, theirs, userID(t, context.Background(), tx, email))
+	if w := doRequest(handler, "GET", "/decks", "", cookie, ""); !strings.Contains(w.Body.String(), button) {
+		t.Error("no Export with shared decks button")
+	}
+
+	for _, tt := range []struct {
+		path, file string
+		decks      map[string]bool
+	}{
+		{"/decks/export?shared=1", "all-decks-with-shared.apkg", map[string]bool{"Mine": true, "Theirs": true}},
+		{"/decks/export", "all-decks.apkg", map[string]bool{"Mine": true}},
+		{"/decks/export?shared=0", "all-decks.apkg", map[string]bool{"Mine": true}},
+	} {
+		w := doRequest(handler, "GET", tt.path, "", cookie, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, body = %s", tt.path, w.Code, w.Body.String())
+		}
+		if got := w.Header().Get("Content-Disposition"); got != `attachment; filename="`+tt.file+`"` {
+			t.Errorf("%s: Content-Disposition = %q, want %s", tt.path, got, tt.file)
+		}
+		col, err := apkg.Read(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()), apkg.DefaultArchiveLimits())
+		if err != nil {
+			t.Fatalf("%s: re-reading the exported package: %v", tt.path, err)
+		}
+		names := map[string]bool{}
+		for _, d := range col.Decks {
+			names[d.Name] = true
+		}
+		if !maps.Equal(names, tt.decks) {
+			t.Errorf("%s: decks = %v, want %v", tt.path, names, tt.decks)
+		}
+	}
+}
+
 // Nobody is waiting for a cancelled export, and it would hold one of the few slots.
 func TestBuildPackage_Cancelled(t *testing.T) {
 	col, err := apkg.ReadFile(mathFixture, apkg.DefaultArchiveLimits())

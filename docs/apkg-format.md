@@ -317,8 +317,9 @@ with the multiuser seam cut through it: their `cards` row becomes our `user_card
 ## Export
 
 `db -> IR -> apkg` for one user, flattening that user's `user_card_state` back onto card rows: one
-deck (`GET /decks/{id}/export`, #140) or every deck they own (`GET /decks/export`, #84). Always an
-`.apkg`: a `.colpkg` is expected to replace the whole collection on import.
+deck (`GET /decks/{id}/export`, #140), every deck they own (`GET /decks/export`, #84), or those plus every
+deck shared with them (`?shared=1`, #355). Always an `.apkg`: a `.colpkg` is expected to replace the whole
+collection on import.
 
 Lossy in that direction by definition — a shared deck's other users' progress cannot be
 represented in an Anki collection. That's fine and expected, but the UI should say so.
@@ -344,6 +345,15 @@ collaborator's note whose guid is also the user's own note's in the package gets
 the name of a collaborator's note type if the user has a different one of that name, since import would
 merge them. A reference to a file the note's own deck doesn't have is left as written, so it finds
 another deck's file if one has that name.
+
+**Decks shared with the user** ([#355](https://github.com/Jolls/deckshare/issues/355)). Deck names are
+unique per owner here and per package there. Where one is taken, ignoring case, the user's own deck keeps it
+and the other owner's gets a number on its top-level name, with all of that owner's decks under it:
+`Spanish (2)`, `Spanish (2)::Verbs`. A shared subdeck whose full name is free keeps it, even under a parent
+the user owns. If the user also has their own copy of a shared deck, both are in the package, and the shared copy's
+notes get new guids, the same ones in every export unless the user has imported one back. The deck
+numbers can change: they go by position, so gaining or losing another deck of that name shifts them, and
+importing a later export into the same account then puts notes in the deck that has the number now.
 
 **Size.** The package may be up to 500 MiB. It can still hold more than 5,000 files, or a file over
 100 MiB, which DeckShare's own import refuses.

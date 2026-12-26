@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/Jolls/deckshare/internal/db"
 	"github.com/Jolls/deckshare/internal/media"
 )
 
@@ -38,13 +39,20 @@ func importInto(t *testing.T, tx pgx.Tx, owner pgtype.UUID, spec synthSpec, stor
 	}
 }
 
-func exportOwned(t *testing.T, tx pgx.Tx, owner pgtype.UUID, store *media.Store) *IrCollection {
+type exportFunc func(context.Context, db.DBTX, pgtype.UUID, time.Time, *media.Store) (*IrCollection, error)
+
+func exportAll(t *testing.T, export exportFunc, tx pgx.Tx, caller pgtype.UUID, store *media.Store) *IrCollection {
 	t.Helper()
-	col, err := ExportOwned(context.Background(), tx, owner, time.Now(), store)
+	col, err := export(context.Background(), tx, caller, time.Now(), store)
 	if err != nil {
-		t.Fatalf("ExportOwned: %v", err)
+		t.Fatalf("export: %v", err)
 	}
 	return writeAndRead(t, col)
+}
+
+func exportOwned(t *testing.T, tx pgx.Tx, owner pgtype.UUID, store *media.Store) *IrCollection {
+	t.Helper()
+	return exportAll(t, ExportOwned, tx, owner, store)
 }
 
 // noteMedia is the bytes of every file a note refers to in the package, resolved the way a reader would.
@@ -398,6 +406,206 @@ func TestExportOwned_CollaboratorsNoteTypeVersusUnusedOwn(t *testing.T) {
 			}
 			if len(got.NoteTypes) != 1 || got.NoteTypes[0].Name != tt.want {
 				t.Errorf("note types = %+v, want only %q", got.NoteTypes, tt.want)
+			}
+		})
+	}
+}
+
+func exportViewable(t *testing.T, tx pgx.Tx, caller pgtype.UUID, store *media.Store) *IrCollection {
+	t.Helper()
+	return exportAll(t, ExportViewable, tx, caller, store)
+}
+
+func grantStudy(t *testing.T, tx pgx.Tx, deck, user pgtype.UUID, canView bool) {
+	t.Helper()
+	if _, err := tx.Exec(context.Background(), `INSERT INTO deck_access (deck_id, user_id, can_view, can_study) VALUES ($1, $2, $3, true)`,
+		deck, user, canView); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// addProgress gives user one review, and a state with that many reps, on every card of deck.
+func addProgress(t *testing.T, tx pgx.Tx, deck, user pgtype.UUID, rating, reps int) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := tx.Exec(ctx, `INSERT INTO user_card_state (user_id, card_id, state, due, stability, difficulty, reps, lapses)
+		SELECT $1, id, 2, now(), 42.5, 3, $3, 0 FROM cards WHERE deck_id = $2`, user, deck, reps); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO review_log (user_id, card_id, rating, reviewed_at, state_before, learning_steps_before, elapsed_days_before, scheduled_days_after, review_kind)
+		SELECT $1, id, $3, now(), 2, 0, 0, 0, 1 FROM cards WHERE deck_id = $2`, user, deck, rating); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every deck the caller can view and no other, with only the caller's progress (CLAUDE.md §9).
+func TestExportViewable_Access(t *testing.T) {
+	tx := beginTx(t)
+	store := testMediaStore(t)
+	caller, other := seedUser(t, tx), seedUser(t, tx)
+	importDeck := func(owner pgtype.UUID, name string) pgtype.UUID {
+		file := name + ".png"
+		importInto(t, tx, owner, clashSpec(t, name, name, `<img src="`+file+`">`), store, syntheticMedia(file, []byte(name)))
+		return deckNamed(t, tx, owner, name).ID
+	}
+	// The import gives each owner one review, rated 3.
+	mine := importDeck(caller, "Mine")
+	grantStudy(t, tx, mine, other, true)
+	addProgress(t, tx, mine, other, 1, 9)
+	shared := importDeck(other, "Shared")
+	grantStudy(t, tx, shared, caller, true)
+	addProgress(t, tx, shared, caller, 2, 7)
+	hidden := importDeck(other, "Hidden")
+	grantStudy(t, tx, hidden, caller, false)
+	addProgress(t, tx, hidden, caller, 4, 8)
+	addProgress(t, tx, importDeck(other, "Unshared"), caller, 4, 8)
+
+	col := exportViewable(t, tx, caller, store)
+	names := map[int64]string{}
+	for _, d := range col.Decks {
+		names[d.AnkiID] = d.Name
+	}
+	ratings, reps := map[string][]int16{}, map[string]int32{}
+	deckOf := map[int64]string{}
+	for _, c := range col.Cards {
+		deckOf[c.AnkiID] = names[c.DeckAnkiID]
+		reps[names[c.DeckAnkiID]] = c.Reps
+	}
+	for _, r := range col.Reviews {
+		ratings[deckOf[r.CardAnkiID]] = append(ratings[deckOf[r.CardAnkiID]], r.Rating)
+	}
+	if want := map[string][]int16{"Mine": {3}, "Shared": {2}}; !maps.EqualFunc(ratings, want, slices.Equal) {
+		t.Errorf("ratings by deck = %v, want %v", ratings, want)
+	}
+	if len(reps) != 2 || reps["Mine"] == 9 || reps["Shared"] != 7 {
+		t.Errorf("reps by deck = %v, want only the caller's", reps)
+	}
+	if len(col.Decks) != 2 || len(col.Notes) != 2 {
+		t.Errorf("decks = %v, %d notes, want Mine and Shared with a note each", names, len(col.Notes))
+	}
+	if want := map[string]string{"Mine.png": "Mine", "Shared.png": "Shared"}; !maps.Equal(mediaBytes(col), want) {
+		t.Errorf("media = %v, want %v", mediaBytes(col), want)
+	}
+}
+
+// sameDeckTwice is a caller with their own copy of a deck that is also shared with them: same names, guids
+// and ids. The first field tells the copies apart.
+func sameDeckTwice(t *testing.T, tx pgx.Tx, store *media.Store) (caller pgtype.UUID) {
+	t.Helper()
+	caller, other := seedUser(t, tx), seedUser(t, tx)
+	importInto(t, tx, other, clashSpec(t, "Spanish", "same-guid", "theirs"), store) // first, so its row is the older
+	importInto(t, tx, caller, clashSpec(t, "Spanish", "same-guid", "mine"), store)
+	shared := deckNamed(t, tx, other, "Spanish").ID
+	grantStudy(t, tx, shared, caller, true)
+	addProgress(t, tx, shared, caller, 2, 7)
+	return caller
+}
+
+func guidsByFirstField(col *IrCollection) map[string]string {
+	guids := map[string]string{}
+	for _, n := range col.Notes {
+		guids[n.Fields[0]] = n.Guid
+	}
+	return guids
+}
+
+func TestExportViewable_SameDeckTwice(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	store := testMediaStore(t)
+	got := exportViewable(t, tx, sameDeckTwice(t, tx, store), store)
+	if guid := guidsByFirstField(got)["mine"]; guid != "same-guid" {
+		t.Errorf("guid of the caller's own note = %q, want it kept", guid)
+	}
+
+	third := seedUser(t, tx)
+	res, err := Import(ctx, tx, third, got, time.Now(), store)
+	if err != nil {
+		t.Fatalf("re-import: %v", err)
+	}
+	if res.DecksCreated != 2 || res.NotesInserted != 2 || len(res.Warnings) != 0 {
+		t.Errorf("re-import = %+v, want 2 decks, 2 notes and no warnings", res)
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT concat_ws('|', d.name, n.fields->>0, (SELECT string_agg(rl.rating::text, ',') FROM review_log rl WHERE rl.card_id = c.id))
+		FROM cards c JOIN notes n ON n.id = c.note_id JOIN decks d ON d.id = c.deck_id
+		WHERE d.owner_id = $1 ORDER BY 1`, third)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(have)
+	if want := []string{"Spanish (2)|theirs|2", "Spanish|mine|3"}; !slices.Equal(have, want) {
+		t.Errorf("re-imported %q, want %q", have, want)
+	}
+}
+
+// Importing a second export must update the shared copy's note, not add another.
+func TestExportViewable_StableGuids(t *testing.T) {
+	tx := beginTx(t)
+	store := testMediaStore(t)
+	caller := sameDeckTwice(t, tx, store)
+	first := guidsByFirstField(exportViewable(t, tx, caller, store))
+	second := guidsByFirstField(exportViewable(t, tx, caller, store))
+	if len(first) != 2 || first["theirs"] == first["mine"] || !maps.Equal(first, second) {
+		t.Errorf("guids = %v, then %v, want two different ones, the same both times", first, second)
+	}
+}
+
+// Importing an export into the caller's own account leaves them a note whose guid is the shared note's new
+// one. The next export must not use it twice, or an import would put two notes' reviews on one card.
+func TestExportViewable_AfterImportingOne(t *testing.T) {
+	tx := beginTx(t)
+	store := testMediaStore(t)
+	caller := sameDeckTwice(t, tx, store)
+	if _, err := Import(context.Background(), tx, caller, exportViewable(t, tx, caller, store), time.Now(), store); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	col := exportViewable(t, tx, caller, store)
+	guids := map[string]bool{}
+	for _, n := range col.Notes {
+		guids[n.Guid] = true
+	}
+	if len(col.Notes) != 3 || len(guids) != 3 {
+		t.Errorf("%d notes with %d guids, want 3 of each", len(col.Notes), len(guids))
+	}
+}
+
+func TestUniqueDeckNames(t *testing.T) {
+	// one deck per string, "owner/name"
+	tests := []struct {
+		name     string
+		in, want []string
+	}{
+		{"no clash", []string{"me/Spanish", "me/spanish", "a/French"}, []string{"Spanish", "spanish", "French"}},
+		{"clash", []string{"me/Spanish", "a/Spanish"}, []string{"Spanish", "Spanish (2)"}},
+		{"subdecks follow", []string{"me/Spanish::Verbs", "a/Spanish", "a/Spanish::Verbs"},
+			[]string{"Spanish::Verbs", "Spanish (2)", "Spanish (2)::Verbs"}},
+		{"two other owners", []string{"me/Spanish", "a/Spanish", "b/Spanish"}, []string{"Spanish", "Spanish (2)", "Spanish (3)"}},
+		{"(2) is taken", []string{"me/Spanish", "a/Spanish", "b/spanish (2)::Old"},
+			[]string{"Spanish", "Spanish (3)", "spanish (2)::Old"}},
+		{"case", []string{"me/Spanish", "a/SPANISH"}, []string{"Spanish", "SPANISH (2)"}},
+		{"shared subdeck, own parent", []string{"me/Spanish", "a/Spanish::Verbs"}, []string{"Spanish", "Spanish::Verbs"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			decks := make([]IrDeck, len(tt.in))
+			rows := make([]db.Deck, len(tt.in))
+			for i, s := range tt.in {
+				owner, name, _ := strings.Cut(s, "/")
+				decks[i].Name = name
+				copy(rows[i].OwnerID.Bytes[:], owner)
+			}
+			uniqueDeckNames(decks, rows)
+			got := make([]string, len(decks))
+			for i, d := range decks {
+				got[i] = d.Name
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
 	}

@@ -1,0 +1,6 @@
+{{define "content"}}
+<h1>You switched accounts</h1>
+<p>The form you sent was opened under another account, so nothing was saved. You are now signed in as {{.User.DisplayName}}.</p>
+<p>To save it, switch back to the account you started with, using the menu at the top right. Then use your browser's Back button to return to the form and submit it again.</p>
+{{template "backToDecks"}}
+{{end}}
