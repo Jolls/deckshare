@@ -190,7 +190,11 @@ func TestChangePassword_RevokesOutstandingResetLink(t *testing.T) {
 	user, email := signupForReset(t, s)
 	raw := mintReset(t, s, email)
 
-	if _, err := s.ChangePassword(ctx, user.ID, user.PasswordHash, resetOldPassword, "holder-chose-this"); err != nil {
+	_, token, err := s.Login(ctx, "1.2.3.4", email, resetOldPassword, "")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if _, err := s.ChangePassword(ctx, user.ID, user.PasswordHash, resetOldPassword, "holder-chose-this", token); err != nil {
 		t.Fatalf("ChangePassword: %v", err)
 	}
 	if _, err := s.ResetPassword(ctx, "1.2.3.4", raw, "attacker-chose-this"); !errors.Is(err, ErrInvalidResetToken) {
@@ -232,11 +236,11 @@ func TestResetPassword_PurgesAllSessions(t *testing.T) {
 	ctx := context.Background()
 	user, email := signupForReset(t, s)
 
-	_, tokenA, err := s.Login(ctx, "1.2.3.4", email, resetOldPassword)
+	_, tokenA, err := s.Login(ctx, "1.2.3.4", email, resetOldPassword, "")
 	if err != nil {
 		t.Fatalf("Login A: %v", err)
 	}
-	_, tokenB, err := s.Login(ctx, "5.6.7.8", email, resetOldPassword)
+	_, tokenB, err := s.Login(ctx, "5.6.7.8", email, resetOldPassword, "")
 	if err != nil {
 		t.Fatalf("Login B: %v", err)
 	}

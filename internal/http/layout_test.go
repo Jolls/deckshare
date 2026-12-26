@@ -54,3 +54,27 @@ func TestLayout_DataThemeAttr(t *testing.T) {
 		})
 	}
 }
+
+func TestLayout_AccountMenu(t *testing.T) {
+	pages, err := parseTemplates()
+	if err != nil {
+		t.Fatalf("parseTemplates: %v", err)
+	}
+	const menu = `hx-get="/accounts/menu"`
+	for _, tt := range []struct {
+		page string
+		data map[string]any
+		want bool
+	}{
+		{"not_found", map[string]any{"User": db.User{DisplayName: "Ada"}}, true},
+		{"login", map[string]any{}, false},
+	} {
+		var buf bytes.Buffer
+		if err := pages[tt.page].ExecuteTemplate(&buf, "layout", tt.data); err != nil {
+			t.Fatalf("execute %s: %v", tt.page, err)
+		}
+		if got := strings.Contains(buf.String(), menu); got != tt.want {
+			t.Errorf("%s: has the account menu = %v, want %v", tt.page, got, tt.want)
+		}
+	}
+}

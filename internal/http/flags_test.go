@@ -214,3 +214,32 @@ func TestFlagRoutes_AccessControl(t *testing.T) {
 		t.Error("the cross-deck resolve attempt must not have resolved the flag")
 	}
 }
+
+func TestCardFlag_MatchingUserIsAccepted(t *testing.T) {
+	tx := beginTx(t)
+	sc := newSharedCard(t, tx)
+	w := doRequest(sc.handler, "POST", "/decks/"+sc.deckID+"/cards/flags?u="+sc.studentID,
+		url.Values{"cardId": {sc.cardID}, "comment": {"Typo"}}.Encode(), sc.student, "http://example.com")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if n := countRows(t, tx, `SELECT count(*) FROM card_flags WHERE card_id = $1 AND flagged_by_user_id = $2`,
+		sc.cardID, sc.studentID); n != 1 {
+		t.Errorf("flags by the student = %d, want 1", n)
+	}
+}
+
+func TestCardFlag_RejectsSwitchedAwaySession(t *testing.T) {
+	tx := beginTx(t)
+	sc := newSharedCard(t, tx)
+	for _, u := range []string{sc.ownerID, "not-a-uuid"} {
+		w := doRequest(sc.handler, "POST", "/decks/"+sc.deckID+"/cards/flags?u="+u,
+			url.Values{"cardId": {sc.cardID}, "comment": {"Typo"}}.Encode(), sc.student, "http://example.com")
+		if w.Code != http.StatusConflict {
+			t.Errorf("u=%s: status = %d, want 409: %s", u, w.Code, w.Body.String())
+		}
+	}
+	if n := countRows(t, tx, `SELECT count(*) FROM card_flags WHERE card_id = $1`, sc.cardID); n != 0 {
+		t.Errorf("card_flags rows for the card = %d, want 0", n)
+	}
+}

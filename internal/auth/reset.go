@@ -144,7 +144,7 @@ func (s *Service) ResetPassword(ctx context.Context, ip, rawToken, newPassword s
 	if _, err := qtx.DeleteSessionsForUser(ctx, userID); err != nil {
 		return "", fmt.Errorf("delete sessions for user: %w", err)
 	}
-	token, err := createSession(ctx, qtx, userID)
+	token, err := createSession(ctx, qtx, userID, pgtype.UUID{})
 	if err != nil {
 		return "", err
 	}

@@ -27,6 +27,9 @@ and one for the Study All test, which needs an account with only its own decks. 
 CI's retries. The count is held in the server's memory, so restart the server if repeated local
 runs use it up.
 
+`accounts.spec.ts` logs in through the form (20 logins per IP and 5 per email, per 15 minutes),
+because joining a set ends the saved session's token.
+
 Not auto-started via Playwright's `webServer` option: `run-app start` also owns
 Postgres and the app image build, which is more than Playwright's process-per-run model fits, and
 CLAUDE.md's dev-server rule is explicit-start-only.

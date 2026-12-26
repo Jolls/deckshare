@@ -15,6 +15,8 @@
   var REQUEUE_WINDOW_MS = 20 * 60 * 1000;
   var REFILL_THRESHOLD = 10;
   var RATING_GOOD = 3; // fsrs.Good (internal/fsrs/schedule.go) -- wire-identical rating ordinal
+  var SESSION_CHANGED = 'This tab is signed in as a different account now, so this was not saved. Reload the page to keep studying.';
+  var REFILL_REFUSED = 'This tab is signed in as a different account now, so no more cards were loaded. Reload the page to keep studying.';
 
   var state = {
     deckId: null,
@@ -49,6 +51,7 @@
     document.body.addEventListener('htmx:configRequest', onFlagConfigRequest);
     document.body.addEventListener('htmx:beforeRequest', onFlagBeforeRequest);
     document.body.addEventListener('htmx:beforeSwap', onFlagBeforeSwap);
+    document.body.addEventListener('htmx:beforeSwap', onRefillBeforeSwap);
     var stage = document.getElementById('review-stage');
     if (stage) stage.addEventListener('click', onStageClick);
     var studyMore = document.getElementById('study-more');
@@ -71,6 +74,13 @@
       indexBatch(evt.target);
       if (state.current === null) showNext();
     }
+  }
+
+  // A refill for another account's tab is refused; the next grade asks again.
+  function onRefillBeforeSwap(evt) {
+    if (!evt.detail.target || evt.detail.target.id !== 'review-queue' || evt.detail.xhr.status !== 409) return;
+    state.refillInFlight = false;
+    showDeliveryError(REFILL_REFUSED);
   }
 
   function indexBatch(container) {
@@ -247,7 +257,7 @@
   // hx-post path is right for the whole page (#330).
   function onFlagConfigRequest(evt) {
     if (!isFlagStatusTarget(evt) || state.current === null) return;
-    evt.detail.path = '/decks/' + state.queue[state.current].deckId + '/cards/flags';
+    evt.detail.path = '/decks/' + state.queue[state.current].deckId + '/cards/flags' + actingUserQuery();
   }
 
   function onFlagBeforeRequest(evt) {
@@ -258,6 +268,10 @@
 
   function onFlagBeforeSwap(evt) {
     if (!isFlagStatusTarget(evt)) return;
+    if (evt.detail.xhr.status === 409) {
+      showDeliveryError(SESSION_CHANGED);
+      return;
+    }
     var stage = document.getElementById('review-stage');
     if (!stage || stage.dataset.cardId !== flagRequestCardId) {
       evt.detail.shouldSwap = false;
@@ -510,13 +524,13 @@
     var body = new URLSearchParams(fields);
     body.set('cardId', card.cardId);
 
-    fetch('/decks/' + deckshareReview.deckId() + '/cards/state', {
+    fetch('/decks/' + deckshareReview.deckId() + '/cards/state' + actingUserQuery(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
     }).then(function (res) {
       if (!res.ok) {
-        showDeliveryError('Could not update this card (status ' + res.status + ').');
+        showDeliveryError(res.status === 409 ? SESSION_CHANGED : 'Could not update this card (status ' + res.status + ').');
         return;
       }
       clearDeliveryError();
@@ -810,10 +824,12 @@
   // names (#178). ?u= is what the server compares against the session user before writing anything;
   // it is a query parameter and not a header because the pagehide path below uses sendBeacon, which
   // cannot set headers, and not a body field because the batch body is fixed by CLAUDE.md §10.1.
+  function actingUserQuery() {
+    return state.userId ? '?u=' + encodeURIComponent(state.userId) : '';
+  }
+
   function batchURL() {
-    return state.userId
-      ? '/api/reviews/batch?u=' + encodeURIComponent(state.userId)
-      : '/api/reviews/batch';
+    return '/api/reviews/batch' + actingUserQuery();
   }
 
   // Sent with a direct fetch(), not through htmx: htmx's json-enc extension re-evaluates
@@ -988,6 +1004,7 @@
 
   window.deckshareReview = {
     deckId: function () { return state.deckId; },
+    userId: function () { return state.userId || ''; },
     cursor: function () { return state.cursor; },
     extraRounds: function () { return String(state.extraRounds); },
   };

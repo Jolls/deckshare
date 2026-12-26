@@ -1,9 +1,14 @@
 {{define "header"}}
 <header class="account-bar">
-    <span class="account-identity">
-        {{if .User.AvatarSha256.Valid}}<img class="avatar-thumb" src="/settings/avatar" width="24" height="24" alt="">{{end}}
-        {{.User.DisplayName}}
-    </span>
+    <details class="dropdown account-switcher">
+        <summary hx-get="/accounts/menu" hx-target="#account-menu" hx-trigger="click once">
+            <span class="account-identity">
+                {{if .User.AvatarSha256.Valid}}<img class="avatar-thumb" src="/settings/avatar" width="24" height="24" alt="">{{end}}
+                {{.User.DisplayName}}
+            </span>
+        </summary>
+        <ul id="account-menu"><li aria-busy="true">Loading…</li></ul>
+    </details>
     <a href="/settings" aria-label="Account settings">⚙</a>
 </header>
 {{if showWhatsNew .User.LastSeenVersion}}

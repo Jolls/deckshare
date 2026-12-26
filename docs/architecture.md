@@ -537,6 +537,7 @@ absence. It is a staleness check, not an authorisation input — a mismatch can 
 and a match grants exactly what the session already granted, which is why it does not bend §2.7.
 It is deliberately a query parameter rather than a body field (the batch body is fixed by
 CLAUDE.md §10.1) or a header (`navigator.sendBeacon` cannot set headers).
+The reviewer's refill, its `cards/state` and `cards/flags` POSTs, and both import forms carry `u` too (#179).
 
 Being the only fields read doesn't make them trusted as sent. Parsing them strictly (reject a
 malformed event rather than coercing it) is necessary but not sufficient — `reviewedAt` in
@@ -842,6 +843,13 @@ Unresolved. Do not silently pick one — surface it.
   - **CSRF and session population are enforced once, centrally**, wrapping every request before
     it reaches a handler — never as a per-handler concern a new route could ship without by
     forgetting to call it. See CLAUDE.md §9.
+  - **Session sets (#179).** `sessions.set_id` groups the accounts one browser is signed in to, and
+    a live row in the set is all it takes to switch to an account. The cookie holds only the active
+    token, and the set id never leaves the server. One stolen cookie therefore reaches every account
+    in the set. Adding an account and changing a password give the set's other rows new ids, so a
+    token copied earlier stops working. The middleware renews the cookie only on a GET and never clears
+    it: a late answer must not undo a switch made in another tab. Transactions lock in one order: `password_reset_tokens`,
+    `users`, the acting set's rows by `user_id`, then the account's other sessions.
 - ~~**Go argon2id package.**~~ Settled (2026-08-11): `alexedwards/argon2id` — a thin wrapper
   over `golang.org/x/crypto/argon2` (itself the lower-level option, also considered) that
   enforces the argon2id variant and a cryptographically-secure salt, with sensible parameter

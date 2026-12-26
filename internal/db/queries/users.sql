@@ -37,3 +37,7 @@ UPDATE users SET last_seen_version = $2 WHERE id = $1;
 -- Streak setting (#336). Keyed only on the session user's id -- no id ever comes from the form.
 -- name: UpdateUserWeekendsOff :exec
 UPDATE users SET weekends_off = $2 WHERE id = $1;
+
+-- Blocks a password change until the caller's transaction ends (#179).
+-- name: LockUserPasswordHash :one
+SELECT password_hash FROM users WHERE id = $1 FOR SHARE;

@@ -57,12 +57,15 @@ func registerAuthRoutes(mux *http.ServeMux, a *auth.Service, pages map[string]*t
 		http.Redirect(w, r, "/decks", http.StatusSeeOther)
 	})
 
+	// ?add=1 is the switcher's "Add another account" (#179): the form for a browser that is already
+	// signed in. The POST needs no matching field, because Login joins whatever set the cookie names.
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := auth.UserFromContext(r.Context()); ok {
+		_, signedIn := auth.UserFromContext(r.Context())
+		if signedIn && r.URL.Query().Get("add") != "1" {
 			http.Redirect(w, r, "/decks", http.StatusSeeOther)
 			return
 		}
-		render(w, pages["login"], http.StatusOK, map[string]any{})
+		render(w, pages["login"], http.StatusOK, map[string]any{"Add": signedIn})
 	})
 
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +76,7 @@ func registerAuthRoutes(mux *http.ServeMux, a *auth.Service, pages map[string]*t
 		email := r.PostForm.Get("email")
 		password := r.PostForm.Get("password")
 
-		_, token, err := a.Login(r.Context(), trusted.clientIP(r), email, password)
+		_, token, err := a.Login(r.Context(), trusted.clientIP(r), email, password, sessionToken(r))
 		if err != nil {
 			status, msg, retryAfter, ok := classifyFormError(err, func(e error) (int, string, bool) {
 				if errors.Is(e, auth.ErrInvalidCredentials) {
@@ -88,7 +91,8 @@ func registerAuthRoutes(mux *http.ServeMux, a *auth.Service, pages map[string]*t
 			if retryAfter != "" {
 				w.Header().Set("Retry-After", retryAfter)
 			}
-			render(w, pages["login"], status, map[string]any{"Email": email, "Error": msg})
+			_, signedIn := auth.UserFromContext(r.Context())
+			render(w, pages["login"], status, map[string]any{"Email": email, "Error": msg, "Add": signedIn})
 			return
 		}
 
@@ -150,19 +154,6 @@ func registerAuthRoutes(mux *http.ServeMux, a *auth.Service, pages map[string]*t
 		auth.SetSessionCookie(w, sessionToken)
 		http.Redirect(w, r, "/decks", http.StatusSeeOther)
 	})
-
-	mux.Handle("POST /logout", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var token string
-		if cookie, err := r.Cookie(auth.CookieName); err == nil {
-			token = cookie.Value
-		}
-		if err := a.Logout(r.Context(), token); err != nil {
-			serverError(w, r, err)
-			return
-		}
-		auth.ClearSessionCookie(w)
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-	})))
 
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := auth.UserFromContext(r.Context()); !ok {

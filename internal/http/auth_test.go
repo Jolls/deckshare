@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -122,6 +123,7 @@ func newTestHandlerWithSlots(t *testing.T, tx pgx.Tx, cfg auth.Config, slots cha
 	blobs := media.New(t.TempDir())
 	registerStaticRoutes(mux)
 	registerAuthRoutes(mux, a, pages, nil)
+	registerAccountRoutes(mux, a, fragments)
 	registerSettingsRoutes(mux, a, tx, pages, blobs)
 	registerDeckRoutes(mux, tx, pages, clock)
 	registerAccessRoutes(mux, tx, pages)
@@ -298,6 +300,114 @@ func TestLogout_NoSession(t *testing.T) {
 	}
 	if loc := w.Header().Get("Location"); loc != "/login" {
 		t.Errorf("Location = %q, want /login", loc)
+	}
+}
+
+// signUpAs creates an account with its own display name and returns its cookie and email.
+func signUpAs(t *testing.T, a *auth.Service, name string) (*http.Cookie, string) {
+	t.Helper()
+	email := testEmail()
+	_, token, err := a.Signup(context.Background(), name, email, testPassword, name)
+	if err != nil {
+		t.Fatalf("Signup %s: %v", name, err)
+	}
+	return &http.Cookie{Name: auth.CookieName, Value: token}, email
+}
+
+const testPassword = "correct-horse-battery"
+
+func loginBody(email, password string) string {
+	return url.Values{"email": {email}, "password": {password}}.Encode()
+}
+
+// sessionCookieIn returns the last session cookie the response sets, which is the one a browser
+// keeps, or nil.
+func sessionCookieIn(w *httptest.ResponseRecorder) *http.Cookie {
+	var last *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == auth.CookieName {
+			last = c
+		}
+	}
+	return last
+}
+
+// actsAs reports whether cookie is a live session for the account with that display name.
+func actsAs(handler http.Handler, cookie *http.Cookie, name string) bool {
+	w := doRequest(handler, "GET", "/settings", "", cookie, "")
+	return w.Code == http.StatusOK && strings.Contains(w.Body.String(), `value="`+name+`"`)
+}
+
+func TestLogin_WithLiveCookieActsAsNewAccount(t *testing.T) {
+	handler, a := newTestHandler(t, beginTx(t), auth.Config{})
+	cookieA, _ := signUpAs(t, a, "Account A")
+	_, emailB := signUpAs(t, a, "Account B")
+
+	w := doRequest(handler, "POST", "/login", loginBody(emailB, testPassword), cookieA, "http://example.com")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/decks" {
+		t.Fatalf("status = %d to %q, want 303 to /decks", w.Code, w.Header().Get("Location"))
+	}
+	if !actsAs(handler, sessionCookieIn(w), "Account B") {
+		t.Error("the new cookie should act as Account B")
+	}
+}
+
+func TestLogin_FailureKeepsLiveSession(t *testing.T) {
+	handler, a := newTestHandler(t, beginTx(t), auth.Config{})
+	cookieA, _ := signUpAs(t, a, "Account A")
+	_, emailB := signUpAs(t, a, "Account B")
+
+	w := doRequest(handler, "POST", "/login", loginBody(emailB, "wrong-password"), cookieA, "http://example.com")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", w.Code)
+	}
+	if c := sessionCookieIn(w); c != nil {
+		t.Errorf("a failed login set a session cookie: %v", c)
+	}
+	if !actsAs(handler, cookieA, "Account A") {
+		t.Error("Account A's session should still work")
+	}
+}
+
+func TestLogin_DeadCookieIsReplaced(t *testing.T) {
+	handler, a := newTestHandler(t, beginTx(t), auth.Config{})
+	_, email := signUpAs(t, a, "Account A")
+
+	dead := &http.Cookie{Name: auth.CookieName, Value: "not-a-live-token"}
+	w := doRequest(handler, "POST", "/login", loginBody(email, testPassword), dead, "http://example.com")
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", w.Code)
+	}
+	if !actsAs(handler, sessionCookieIn(w), "Account A") {
+		t.Error("the last session cookie in the response should be the new, live one")
+	}
+}
+
+func TestLogout_OtherBrowserStaysSignedIn(t *testing.T) {
+	handler, a := newTestHandler(t, beginTx(t), auth.Config{})
+	first, email := signUpAs(t, a, "Account A")
+	w := doRequest(handler, "POST", "/login", loginBody(email, testPassword), nil, "http://example.com")
+	second := sessionCookieIn(w)
+
+	if w := doRequest(handler, "POST", "/logout", "", first, "http://example.com"); w.Code != http.StatusSeeOther {
+		t.Fatalf("logout status = %d, want 303", w.Code)
+	}
+	if actsAs(handler, first, "Account A") {
+		t.Error("the signed-out session still works")
+	}
+	if !actsAs(handler, second, "Account A") {
+		t.Error("the other browser's session should still work")
+	}
+}
+
+func TestLoginPage_LoggedOut(t *testing.T) {
+	handler, _ := newTestHandler(t, beginTx(t), auth.Config{})
+	for _, path := range []string{"/login", "/login?add=1"} {
+		w := doRequest(handler, "GET", path, "", nil, "")
+		body := w.Body.String()
+		if w.Code != http.StatusOK || !strings.Contains(body, "<h1>Log in</h1>") || !strings.Contains(body, `href="/signup"`) {
+			t.Errorf("GET %s = %d, want 200 with the plain login form and the sign-up link", path, w.Code)
+		}
 	}
 }
 

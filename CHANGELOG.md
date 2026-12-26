@@ -8,6 +8,23 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.42] - 2026-12-25
+
+### Added
+- Session sets: one browser can stay signed in to several accounts and switch between them without a
+  password ([#179](https://github.com/Jolls/deckshare/issues/179)).
+
+### Changed
+- `POST /logout` switches to the browser's most recently used other account, if there is one
+  ([#179](https://github.com/Jolls/deckshare/issues/179)).
+
+### Security
+- Importing, and suspending, burying, marking or reporting a card, from a tab opened under another
+  account is refused with 409 ([#179](https://github.com/Jolls/deckshare/issues/179)).
+- A login or password change that overlaps a password change or reset of the same account is refused,
+  instead of going through with the old password
+  ([#179](https://github.com/Jolls/deckshare/issues/179)).
+
 ## [0.3.41] - 2026-12-25
 
 ### Added

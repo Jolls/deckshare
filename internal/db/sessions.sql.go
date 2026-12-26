@@ -12,17 +12,30 @@ import (
 )
 
 const createSession = `-- name: CreateSession :exec
-INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, $3)
+INSERT INTO sessions (id, user_id, expires_at, set_id, created_at)
+VALUES ($1, $2, $3,
+        COALESCE($4::uuid, gen_random_uuid()), clock_timestamp())
+ON CONFLICT (set_id, user_id) DO UPDATE
+SET id = EXCLUDED.id, expires_at = EXCLUDED.expires_at, created_at = EXCLUDED.created_at
 `
 
 type CreateSessionParams struct {
 	ID        string
 	UserID    pgtype.UUID
 	ExpiresAt pgtype.Timestamptz
+	SetID     pgtype.UUID
 }
 
+// A NULL set_id starts a new set. In an existing set this replaces the account's row, expired or not,
+// by updating it in place: a concurrent DELETE that is waiting for the row then deletes the new
+// session too, where a delete-and-insert would leave it behind.
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
-	_, err := q.db.Exec(ctx, createSession, arg.ID, arg.UserID, arg.ExpiresAt)
+	_, err := q.db.Exec(ctx, createSession,
+		arg.ID,
+		arg.UserID,
+		arg.ExpiresAt,
+		arg.SetID,
+	)
 	return err
 }
 
@@ -47,6 +60,15 @@ func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 	return err
 }
 
+const deleteSessionSet = `-- name: DeleteSessionSet :exec
+DELETE FROM sessions WHERE set_id = $1
+`
+
+func (q *Queries) DeleteSessionSet(ctx context.Context, setID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteSessionSet, setID)
+	return err
+}
+
 const deleteSessionsForUser = `-- name: DeleteSessionsForUser :execrows
 DELETE FROM sessions WHERE user_id = $1
 `
@@ -59,8 +81,24 @@ func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID pgtype.UUID)
 	return result.RowsAffected(), nil
 }
 
+const deleteSetMember = `-- name: DeleteSetMember :exec
+DELETE FROM sessions s
+WHERE s.user_id = $1
+  AND s.set_id = (SELECT a.set_id FROM sessions a WHERE a.id = $2 AND a.expires_at > now())
+`
+
+type DeleteSetMemberParams struct {
+	UserID  pgtype.UUID
+	TokenID string
+}
+
+func (q *Queries) DeleteSetMember(ctx context.Context, arg DeleteSetMemberParams) error {
+	_, err := q.db.Exec(ctx, deleteSetMember, arg.UserID, arg.TokenID)
+	return err
+}
+
 const getSession = `-- name: GetSession :one
-SELECT id, user_id, expires_at, created_at FROM sessions WHERE id = $1
+SELECT id, user_id, expires_at, created_at, set_id FROM sessions WHERE id = $1
 `
 
 func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
@@ -71,6 +109,7 @@ func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
 		&i.UserID,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.SetID,
 	)
 	return i, err
 }
@@ -108,6 +147,83 @@ func (q *Queries) GetSessionUser(ctx context.Context, id string) (GetSessionUser
 	return i, err
 }
 
+const listSetMembers = `-- name: ListSetMembers :many
+SELECT u.id, u.display_name, u.email, (s.id = $1)::bool AS active
+FROM sessions s
+JOIN users u ON u.id = s.user_id
+WHERE s.set_id = (SELECT a.set_id FROM sessions a WHERE a.id = $1 AND a.expires_at > now())
+  AND s.expires_at > now()
+ORDER BY lower(u.display_name), u.id
+`
+
+type ListSetMembersRow struct {
+	ID          pgtype.UUID
+	DisplayName string
+	Email       string
+	Active      bool
+}
+
+func (q *Queries) ListSetMembers(ctx context.Context, tokenID string) ([]ListSetMembersRow, error) {
+	rows, err := q.db.Query(ctx, listSetMembers, tokenID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSetMembersRow
+	for rows.Next() {
+		var i ListSetMembersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DisplayName,
+			&i.Email,
+			&i.Active,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSessionSet = `-- name: LockSessionSet :many
+SELECT s.id, s.user_id, s.expires_at, s.created_at, s.set_id FROM sessions s
+WHERE s.set_id = (SELECT a.set_id FROM sessions a WHERE a.id = $1 AND a.expires_at > now())
+  AND s.expires_at > now()
+ORDER BY s.user_id
+FOR UPDATE
+`
+
+// Every live session in the set the token belongs to, locked. No rows when the token is not live.
+// ORDER BY is the lock order: two transactions on one set can't deadlock.
+func (q *Queries) LockSessionSet(ctx context.Context, tokenID string) ([]Session, error) {
+	rows, err := q.db.Query(ctx, lockSessionSet, tokenID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Session
+	for rows.Next() {
+		var i Session
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.SetID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const renewSession = `-- name: RenewSession :exec
 UPDATE sessions SET expires_at = $2 WHERE id = $1
 `
@@ -119,5 +235,16 @@ type RenewSessionParams struct {
 
 func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) error {
 	_, err := q.db.Exec(ctx, renewSession, arg.ID, arg.ExpiresAt)
+	return err
+}
+
+const rotateSessionSet = `-- name: RotateSessionSet :exec
+UPDATE sessions SET id = gen_random_uuid()::text WHERE set_id = $1
+`
+
+// Ends every token issued for the set while keeping its accounts signed in. A uuid is not a SHA-256
+// hex digest, so no token can match the new ids.
+func (q *Queries) RotateSessionSet(ctx context.Context, setID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, rotateSessionSet, setID)
 	return err
 }

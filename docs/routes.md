@@ -41,9 +41,13 @@ contract for `POST /api/reviews/batch` is pinned down there in full and is not r
 |---|---|---|---|
 | GET | `/signup` | public | Signup form (404 when `SIGNUP_MODE=closed`) |
 | POST | `/signup` | public | Create account, `argon2id`-hash password, start session (403 when `SIGNUP_MODE=closed`) |
-| GET | `/login` | public | Login form |
-| POST | `/login` | public | Verify credentials, create session (cookie: hashed token, §12) |
-| POST | `/logout` | session | Destroy session |
+| GET | `/login` | public | Login form. Redirects to `/decks` when signed in, unless `?add=1` (#179), which adds an account to this browser |
+| POST | `/login` | public | Verify credentials, create session (cookie: hashed token, §12). With a live session cookie, the new session joins that browser's set (#179) |
+| POST | `/logout` | session | Sign the active account out. Switches to the browser's most recently used other account and redirects to `/decks`; with none, clears the cookie and redirects to `/login` |
+| POST | `/logout/all` | session | Sign every account out of this browser |
+| GET | `/accounts/menu` | session | htmx fragment: the accounts signed in on this browser. `no-store` |
+| POST | `/accounts/switch` | session | Body `user_id`. Switch account with no password, 303 to `/decks`. 403 if it has no live session in this browser's set, with no hint whether it exists |
+| POST | `/accounts/remove` | session | Body `user_id`. Sign one account out of this browser. Not signed in here is a no-op; the active account behaves as `POST /logout` |
 | GET | `/reset-password` | public | Render the set-new-password form for a valid operator-issued token (#225). The token is never minted over HTTP — only by the operator CLI. Peeks, never consumes |
 | POST | `/reset-password` | public | Consume the one-time token, set the password, purge every session for the account, start a fresh one (same transaction as `POST /settings/password`) |
 | GET | `/` | public | Authed: redirects to `/decks` (step 5, #54); redirects to `/login` otherwise |
@@ -140,7 +144,7 @@ duplicate the pseudocode.
 | GET | `/api/reviews/next` | `can_view` + `can_study` | Refill batch, **HTML fragment** (the shared hidden-card partial, not JSON — §6: "not a client-side template driven by JSON"). The fetch that opens a "Keep studying" round (`extraRounds` > 0, empty `cursor`) also carries that round's card count for the progress bar (#331). Opaque keyset cursor + deck id, query params `deck`/`cursor`; the cursor's shape follows the
 deck's `rev.order`/`priority` preset — `(group_bit, sort_key, cardId)` for the single-query
 modes, a pair of independent sub-cursors for `mixed` (§6, `internal/review/types.go`'s `Cursor`);
-server excludes cards already reviewed this study day (§6). **401 JSON**, not the usual `RequireUser` redirect, on no session — an XHR hitting a login-page redirect would silently lose the request. Optional query param `extraRounds` (int, default 0, clamped server-side to `maxExtraRounds` = 20, #172): grants that many additional full daily presets for this fetch ("Keep studying"), never changes what is stored |
+server excludes cards already reviewed this study day (§6). **401 JSON**, not the usual `RequireUser` redirect, on no session — an XHR hitting a login-page redirect would silently lose the request. Optional query param `extraRounds` (int, default 0, clamped server-side to `maxExtraRounds` = 20, #172): grants that many additional full daily presets for this fetch ("Keep studying"), never changes what is stored. 409 when `?u=` names another account (#179) |
 | POST | `/api/reviews/batch` | `can_view` + `can_study` | Grade. `{events:[{id,cardId,rating,reviewedAt,durationMs}]}` — exactly these fields, idempotent, returns `{results:[{id,cardId,status,after,preview}]}` per event (`status` ∈ `applied\|duplicate\|forbidden\|rejected`, always HTTP 200 once authenticated — a single bad event must not wedge the rest of the batch; `preview` = the four rating branches recomputed from `after`, display-only, so a card the client requeued in-session can be relabelled — absent on forbidden/rejected). Same 401-JSON auth posture as `/api/reviews/next`. See §6 for the full authorise/recompute/store sequence and the concurrency mechanisms. Optional query param `u` (uuid, #178): the acting account the client believes it is grading as — a mismatch against the session user answers **409** and writes nothing, an absent value is tolerated. Rejection-only; it can never cause or shape a write (§2.7) After the grades commit, records any star points 3–5 they earned today (`study_day_goals`, #336); the request and response are unchanged, and a failure there is only logged. |
 | GET | `/static/{path...}` | public | Vendored htmx, Alpine, Pico CSS and the app's JS/CSS (`web/static/`, see its README for versions/licences) — no CDN dependency |
 
@@ -217,7 +221,7 @@ A student flags a card mid-review with a text comment; the deck owner (or anyone
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| POST | `/decks/{id}/cards/flags` | `can_view`, `can_study` | Create/replace the caller's open flag on one card. `cardId` rides as a form field, not a path segment — the reviewer only knows the current card client-side at request time (`#review-stage`'s dataset). Resubmitting while a flag is still open replaces the comment rather than creating a second row. Answers an htmx fragment ("Flagged ✓"), never a redirect — this is called from inside the reviewer and must not navigate the page away mid-session |
+| POST | `/decks/{id}/cards/flags` | `can_view`, `can_study` | Create/replace the caller's open flag on one card. `cardId` rides as a form field, not a path segment — the reviewer only knows the current card client-side at request time (`#review-stage`'s dataset). Resubmitting while a flag is still open replaces the comment rather than creating a second row. Answers an htmx fragment ("Flagged ✓"), never a redirect — this is called from inside the reviewer and must not navigate the page away mid-session. 409 with nothing written when `?u=` names another account (#179) |
 | GET | `/decks/{id}/flags` | `can_view_flags` | List flags for the deck, `?status=open\|resolved` (default `open`) |
 | POST | `/decks/{id}/flags/{flagId}/resolve` | `can_view_flags` | Mark one flag resolved |
 
@@ -254,7 +258,7 @@ report against the right deck (#330).
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
 | GET | `/import` | session | Upload form |
-| POST | `/import` | session | Upload `.apkg`; synchronous `read → IR → db`, redirects to the resulting deck. Idempotent on `(owner_id, guid)` (§7, invariant §2.2) |
+| POST | `/import` | session | Upload `.apkg`; synchronous `read → IR → db`, redirects to the resulting deck. Idempotent on `(owner_id, guid)` (§7, invariant §2.2). 409 with nothing written when `?u=` names another account (#179) |
 | GET | `/decks/{id}/export` | `can_view` | Stream a `.apkg` (`db → IR → write`, `Content-Disposition: attachment`) — a read of the deck's content, not an edit. Includes the images and audio the deck's notes and note types use (#354). Scoped to the one deck (subdecks are separate decks and are not followed) and to the **caller's own** progress — a collaborator exports the deck's content with their own `user_card_state`, never the owner's |
 | GET | `/decks/export` | session | One `.apkg` with every deck the caller **owns** and their own progress ([#84](https://github.com/Jolls/deckshare/issues/84)); decks shared with them are left out ([#355](https://github.com/Jolls/deckshare/issues/355)). Redirects to `/decks` if they own none. `422` if two decks use different files of one name and a reference can't be renamed (apkg-format.md, "Export") |
 
@@ -274,7 +278,7 @@ unfinished at once; past that it answers the same `503`.
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
 | GET | `/import/ai` | session | No `deck_id`/`note_type_id` query params: pick a deck + note type. Both present (and owned): show the generated prompt for that note type |
-| POST | `/import/ai` | session | Parse the pasted NDJSON reply (`internal/textimport.Parse`); on any parse, field-validation or tag-limit error, re-render the prompt step with every line's error and nothing written. The words of a tag are joined with underscores, since tags are space-separated everywhere else ([#349](https://github.com/Jolls/deckshare/issues/349)). Otherwise create all notes + cards in one transaction (`notes.go`'s `validateNoteFields`/`desiredCards`/`randomGuid`/`db.CreateNotesWithCards`, no `internal/apkg` involvement) and redirect to the deck |
+| POST | `/import/ai` | session | Parse the pasted NDJSON reply (`internal/textimport.Parse`); on any parse, field-validation or tag-limit error, re-render the prompt step with every line's error and nothing written. The words of a tag are joined with underscores, since tags are space-separated everywhere else ([#349](https://github.com/Jolls/deckshare/issues/349)). Otherwise create all notes + cards in one transaction (`notes.go`'s `validateNoteFields`/`desiredCards`/`randomGuid`/`db.CreateNotesWithCards`, no `internal/apkg` involvement) and redirect to the deck. 409 with nothing written when `?u=` names another account (#179) |
 
 No API key, no model call from DeckShare itself (architecture.md §11) — the user runs the generated
 prompt through whatever AI they already have and pastes the reply back in. All-or-nothing per

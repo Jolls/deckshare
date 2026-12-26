@@ -109,6 +109,18 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 	return i, err
 }
 
+const lockUserPasswordHash = `-- name: LockUserPasswordHash :one
+SELECT password_hash FROM users WHERE id = $1 FOR SHARE
+`
+
+// Blocks a password change until the caller's transaction ends (#179).
+func (q *Queries) LockUserPasswordHash(ctx context.Context, id pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockUserPasswordHash, id)
+	var password_hash string
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
 const updateUserAppearance = `-- name: UpdateUserAppearance :exec
 UPDATE users SET color_scheme = $2, accent = $3 WHERE id = $1
 `

@@ -48,6 +48,8 @@ var (
 	ErrInvalidCredentials = errors.New("auth: invalid email or password")
 	ErrEmailTaken         = errors.New("auth: email already registered")
 	ErrRateLimited        = errors.New("auth: too many attempts")
+	// ErrSessionEnded means the caller was signed out while the request was on its way.
+	ErrSessionEnded = errors.New("auth: session ended")
 )
 
 // ValidationError carries a user-safe message for one bad field. Signup, Login, UpdateProfile,
@@ -207,7 +209,7 @@ func (s *Service) Signup(ctx context.Context, ip, email, password, displayName s
 		slog.Error("seed default note types failed", "user_id", user.ID, "error", err)
 	}
 
-	token, err := createSession(ctx, s.q, user.ID)
+	token, err := createSession(ctx, s.q, user.ID, pgtype.UUID{})
 	if err != nil {
 		return db.User{}, "", err
 	}
@@ -215,8 +217,10 @@ func (s *Service) Signup(ctx context.Context, ip, email, password, displayName s
 }
 
 // Login validates the input, verifies the password in constant time regardless of whether the
-// account exists, and on success returns the user and a fresh session token.
-func (s *Service) Login(ctx context.Context, ip, email, password string) (db.User, string, error) {
+// account exists, and on success returns the user and a fresh session token. If currentToken (the
+// caller's cookie, "" for none) is live, the new session joins its set and every token issued for
+// that set before now stops working (#179): a copy of the cookie must not reach the added account.
+func (s *Service) Login(ctx context.Context, ip, email, password, currentToken string) (db.User, string, error) {
 	email = strings.TrimSpace(email)
 	if msg, ok := validateEmail(email); !ok {
 		return db.User{}, "", &ValidationError{Msg: msg}
@@ -261,23 +265,41 @@ func (s *Service) Login(ctx context.Context, ip, email, password string) (db.Use
 		return db.User{}, "", ErrInvalidCredentials
 	}
 
-	token, err := createSession(ctx, s.q, user.ID)
+	var token string
+	err = pgx.BeginFunc(ctx, s.beginner, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		// The password was checked outside this transaction: a change that landed since has
+		// already purged the account's sessions, so this must not add one back.
+		hash, err := q.LockUserPasswordHash(ctx, user.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("lock user: %w", err)
+		}
+		if hash != user.PasswordHash {
+			return ErrInvalidCredentials
+		}
+		set, err := lockSet(ctx, q, currentToken)
+		if err != nil {
+			return err
+		}
+		var setID pgtype.UUID
+		if set != nil {
+			setID = set[0].SetID
+			if err := q.RotateSessionSet(ctx, setID); err != nil {
+				return fmt.Errorf("rotate session set: %w", err)
+			}
+		}
+		token, err = createSession(ctx, q, user.ID, setID)
+		return err
+	})
 	if err != nil {
 		return db.User{}, "", err
 	}
 	return user, token, nil
 }
 
-// Logout deletes the session identified by the raw cookie token. Deleting an absent row is not
-// an error.
-func (s *Service) Logout(ctx context.Context, token string) error {
-	if err := s.q.DeleteSession(ctx, hashToken(token)); err != nil {
-		return fmt.Errorf("delete session: %w", err)
-	}
-	return nil
-}
-
-func createSession(ctx context.Context, q *db.Queries, userID pgtype.UUID) (string, error) {
+// createSession stores a new session for userID in the session set setID, or in a new set if setID is
+// the zero UUID, and returns its raw token.
+func createSession(ctx context.Context, q *db.Queries, userID, setID pgtype.UUID) (string, error) {
 	token, err := newToken()
 	if err != nil {
 		return "", fmt.Errorf("generate session token: %w", err)
@@ -289,6 +311,7 @@ func createSession(ctx context.Context, q *db.Queries, userID pgtype.UUID) (stri
 			Time:  time.Now().Add(SessionLifetime),
 			Valid: true,
 		},
+		SetID: setID,
 	})
 	if err != nil {
 		return "", fmt.Errorf("create session: %w", err)
@@ -384,8 +407,10 @@ func (s *Service) UpdateProfile(ctx context.Context, userID pgtype.UUID, display
 // currentPassword does not match -- never distinguishes "wrong password" from any other failure
 // in the response the handler builds, consistent with Login, since this endpoint is also a
 // password-guessing surface. On success it invalidates every session for the account and returns
-// the raw token of a replacement session for the caller's own browser.
-func (s *Service) ChangePassword(ctx context.Context, userID pgtype.UUID, currentHash, currentPassword, newPassword string) (string, error) {
+// the raw token of a replacement session for the caller's own browser, in the same session set.
+// currentToken is the caller's cookie; the set's other accounts stay signed in, but their older
+// tokens stop working.
+func (s *Service) ChangePassword(ctx context.Context, userID pgtype.UUID, currentHash, currentPassword, newPassword, currentToken string) (string, error) {
 	if msg, ok := validatePassword(newPassword); !ok {
 		return "", &ValidationError{Msg: msg}
 	}
@@ -417,11 +442,24 @@ func (s *Service) ChangePassword(ctx context.Context, userID pgtype.UUID, curren
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := s.q.WithTx(tx)
 
+	// An outstanding reset link (#225) dies too: it could otherwise overwrite the password the
+	// holder just chose, for the rest of its lifetime.
+	if _, err := qtx.DeletePasswordResetTokensForUser(ctx, userID); err != nil {
+		return "", fmt.Errorf("delete password reset tokens for user: %w", err)
+	}
 	if err := qtx.UpdateUserPassword(ctx, db.UpdateUserPasswordParams{
 		ID:           userID,
 		PasswordHash: newHash,
 	}); err != nil {
 		return "", fmt.Errorf("update user password: %w", err)
+	}
+	set, err := lockSet(ctx, qtx, currentToken)
+	if err != nil {
+		return "", err
+	}
+	if set == nil {
+		// Signed out since the request arrived, e.g. by a password reset or this form's first submit.
+		return "", ErrSessionEnded
 	}
 	// Every session for this account dies with the old password, the acting browser's included;
 	// it gets a fresh one immediately below, so the tab that made the change stays signed in.
@@ -429,12 +467,11 @@ func (s *Service) ChangePassword(ctx context.Context, userID pgtype.UUID, curren
 	if _, err := qtx.DeleteSessionsForUser(ctx, userID); err != nil {
 		return "", fmt.Errorf("delete sessions for user: %w", err)
 	}
-	// An outstanding reset link (#225) dies too: it could otherwise overwrite the password the
-	// holder just chose, for the rest of its lifetime.
-	if _, err := qtx.DeletePasswordResetTokensForUser(ctx, userID); err != nil {
-		return "", fmt.Errorf("delete password reset tokens for user: %w", err)
+	setID := set[0].SetID
+	if err := qtx.RotateSessionSet(ctx, setID); err != nil {
+		return "", fmt.Errorf("rotate session set: %w", err)
 	}
-	token, err := createSession(ctx, qtx, userID)
+	token, err := createSession(ctx, qtx, userID, setID)
 	if err != nil {
 		return "", err
 	}

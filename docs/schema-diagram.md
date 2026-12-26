@@ -63,6 +63,7 @@ erDiagram
     SESSIONS {
         text id PK "sha256 of token"
         uuid user_id FK
+        uuid set_id "one browser's accounts; UNIQUE (set_id, user_id)"
         timestamptz expires_at
         timestamptz created_at
     }
@@ -482,6 +483,7 @@ erDiagram
     SESSIONS {
         text id PK "sha256 of token"
         uuid user_id FK
+        uuid set_id "one browser's accounts; UNIQUE (set_id, user_id)"
         timestamptz expires_at
         timestamptz created_at
     }

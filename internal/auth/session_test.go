@@ -166,7 +166,7 @@ func TestLogin_Success(t *testing.T) {
 		t.Fatalf("Signup: %v", err)
 	}
 
-	user, token, err := s.Login(ctx, "1.2.3.4", email, "correct-horse-battery")
+	user, token, err := s.Login(ctx, "1.2.3.4", email, "correct-horse-battery", "")
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestLogin_WrongPassword(t *testing.T) {
 	}
 	before := countRows(t, tx, `SELECT count(*) FROM sessions`)
 
-	_, _, err := s.Login(ctx, "1.2.3.4", email, "wrong-password")
+	_, _, err := s.Login(ctx, "1.2.3.4", email, "wrong-password", "")
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("Login error = %v, want ErrInvalidCredentials", err)
 	}
@@ -204,7 +204,7 @@ func TestLogin_UnknownEmail(t *testing.T) {
 	ctx := context.Background()
 	before := countRows(t, tx, `SELECT count(*) FROM sessions`)
 
-	_, _, err := s.Login(ctx, "1.2.3.4", testEmail(), "any-password-at-all")
+	_, _, err := s.Login(ctx, "1.2.3.4", testEmail(), "any-password-at-all", "")
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("Login error = %v, want ErrInvalidCredentials", err)
 	}
@@ -224,11 +224,11 @@ func TestLogin_UnknownEmailStillHashes(t *testing.T) {
 	}
 
 	start := time.Now()
-	_, _, _ = s.Login(ctx, "1.2.3.4", email, "wrong-password")
+	_, _, _ = s.Login(ctx, "1.2.3.4", email, "wrong-password", "")
 	knownDur := time.Since(start)
 
 	start = time.Now()
-	_, _, _ = s.Login(ctx, "5.6.7.8", testEmail(), "wrong-password")
+	_, _, _ = s.Login(ctx, "5.6.7.8", testEmail(), "wrong-password", "")
 	unknownDur := time.Since(start)
 
 	if unknownDur < knownDur/2 {
@@ -272,14 +272,14 @@ func TestLogout_DeletesRow(t *testing.T) {
 		t.Fatalf("Signup: %v", err)
 	}
 
-	if err := s.Logout(ctx, token); err != nil {
+	if _, err := s.Logout(ctx, token); err != nil {
 		t.Fatalf("Logout: %v", err)
 	}
 	if n := countRows(t, tx, `SELECT count(*) FROM sessions WHERE id = $1`, hashToken(token)); n != 0 {
 		t.Errorf("session row count = %d, want 0", n)
 	}
 
-	if err := s.Logout(ctx, token); err != nil {
+	if _, err := s.Logout(ctx, token); err != nil {
 		t.Errorf("Logout on already-deleted session: %v, want nil", err)
 	}
 }
@@ -343,12 +343,12 @@ func TestChangePassword_Success(t *testing.T) {
 	s := newTestService(t, tx)
 	ctx := context.Background()
 
-	user, _, err := s.Signup(ctx, "1.2.3.4", testEmail(), "correct-horse-battery", "Ada")
+	user, token, err := s.Signup(ctx, "1.2.3.4", testEmail(), "correct-horse-battery", "Ada")
 	if err != nil {
 		t.Fatalf("Signup: %v", err)
 	}
 
-	if _, err := s.ChangePassword(ctx, user.ID, user.PasswordHash, "correct-horse-battery", "new-correct-horse-battery"); err != nil {
+	if _, err := s.ChangePassword(ctx, user.ID, user.PasswordHash, "correct-horse-battery", "new-correct-horse-battery", token); err != nil {
 		t.Fatalf("ChangePassword: %v", err)
 	}
 
@@ -377,12 +377,12 @@ func TestChangePassword_WrongCurrentPassword(t *testing.T) {
 	s := newTestService(t, tx)
 	ctx := context.Background()
 
-	user, _, err := s.Signup(ctx, "1.2.3.4", testEmail(), "correct-horse-battery", "Ada")
+	user, token, err := s.Signup(ctx, "1.2.3.4", testEmail(), "correct-horse-battery", "Ada")
 	if err != nil {
 		t.Fatalf("Signup: %v", err)
 	}
 
-	_, err = s.ChangePassword(ctx, user.ID, user.PasswordHash, "wrong-current-password", "new-correct-horse-battery")
+	_, err = s.ChangePassword(ctx, user.ID, user.PasswordHash, "wrong-current-password", "new-correct-horse-battery", token)
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("ChangePassword error = %v, want ErrInvalidCredentials", err)
 	}
@@ -401,12 +401,12 @@ func TestChangePassword_WeakNewPassword(t *testing.T) {
 	s := newTestService(t, tx)
 	ctx := context.Background()
 
-	user, _, err := s.Signup(ctx, "1.2.3.4", testEmail(), "correct-horse-battery", "Ada")
+	user, token, err := s.Signup(ctx, "1.2.3.4", testEmail(), "correct-horse-battery", "Ada")
 	if err != nil {
 		t.Fatalf("Signup: %v", err)
 	}
 
-	_, err = s.ChangePassword(ctx, user.ID, user.PasswordHash, "correct-horse-battery", "short")
+	_, err = s.ChangePassword(ctx, user.ID, user.PasswordHash, "correct-horse-battery", "short", token)
 	var ve *ValidationError
 	if !errors.As(err, &ve) {
 		t.Fatalf("ChangePassword error = %v, want *ValidationError", err)
@@ -426,14 +426,14 @@ func TestChangePassword_RateLimited(t *testing.T) {
 	s := newTestService(t, tx)
 	ctx := context.Background()
 
-	user, _, err := s.Signup(ctx, "1.2.3.4", testEmail(), "correct-horse-battery", "Ada")
+	user, token, err := s.Signup(ctx, "1.2.3.4", testEmail(), "correct-horse-battery", "Ada")
 	if err != nil {
 		t.Fatalf("Signup: %v", err)
 	}
 
 	var last error
 	for i := 0; i < 6; i++ {
-		_, last = s.ChangePassword(ctx, user.ID, user.PasswordHash, "wrong-current-password", "new-correct-horse-battery")
+		_, last = s.ChangePassword(ctx, user.ID, user.PasswordHash, "wrong-current-password", "new-correct-horse-battery", token)
 	}
 	var rle *RateLimitError
 	if !errors.As(last, &rle) {
@@ -454,12 +454,12 @@ func TestChangePassword_InvalidatesOtherSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Signup: %v", err)
 	}
-	_, tokenB, err := s.Login(ctx, "5.6.7.8", email, "correct-horse-battery")
+	_, tokenB, err := s.Login(ctx, "5.6.7.8", email, "correct-horse-battery", "")
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}
 
-	newToken, err := s.ChangePassword(ctx, user.ID, user.PasswordHash, "correct-horse-battery", "new-correct-horse-battery")
+	newToken, err := s.ChangePassword(ctx, user.ID, user.PasswordHash, "correct-horse-battery", "new-correct-horse-battery", tokenA)
 	if err != nil {
 		t.Fatalf("ChangePassword: %v", err)
 	}

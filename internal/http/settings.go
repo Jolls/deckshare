@@ -193,7 +193,12 @@ func registerSettingsRoutes(mux *http.ServeMux, a *auth.Service, store db.Beginn
 			return
 		}
 
-		token, err := a.ChangePassword(r.Context(), user.ID, user.PasswordHash, currentPassword, newPassword)
+		token, err := a.ChangePassword(r.Context(), user.ID, user.PasswordHash, currentPassword, newPassword, sessionToken(r))
+		if errors.Is(err, auth.ErrSessionEnded) {
+			// To /decks if a double click's first request already gave the browser its new session.
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
 		if err != nil {
 			status, msg, retryAfter, ok := classifyFormError(err, func(e error) (int, string, bool) {
 				if errors.Is(e, auth.ErrInvalidCredentials) {

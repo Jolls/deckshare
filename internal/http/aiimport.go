@@ -95,6 +95,10 @@ func registerAIImportRoutes(mux *http.ServeMux, store db.Beginner, pages map[str
 		if !parseForm(w, r) {
 			return
 		}
+		if !actingUserMatches(r, user.ID) {
+			http.Error(w, importSessionChanged+" Go back to copy your text, then switch accounts or open the import page again.", http.StatusConflict)
+			return
+		}
 
 		var deckID, noteTypeID pgtype.UUID
 		if err := deckID.Scan(r.PostForm.Get("deck_id")); err != nil {

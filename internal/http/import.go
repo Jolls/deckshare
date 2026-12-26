@@ -20,6 +20,10 @@ const importTimeout = 90 * time.Second
 // which bounds decompressed member bytes, not the compressed upload itself.
 const maxUploadBytes = 550 << 20
 
+// importSessionChanged is the 409 for an import form opened under another account (#179). Importing it
+// into this one would be permanent if the package carries review history (CLAUDE.md §2.5).
+const importSessionChanged = "You switched accounts after opening that page, so nothing was imported."
+
 // registerImportRoutes wires GET/POST /import (docs/routes.md): upload a .apkg/.colpkg, synchronous
 // read -> IR -> db (CLAUDE.md §9's Simplicity First -- no job queue for MVP), redirect to the
 // resulting deck.
@@ -36,6 +40,14 @@ func registerImportRoutes(mux *http.ServeMux, store db.Beginner, pages map[strin
 		if err := r.ParseMultipartForm(32 << 20); err != nil { //nolint:gosec // body size is already capped by the http.MaxBytesReader wrap above
 			render(w, pages["import"], http.StatusBadRequest, map[string]any{
 				"User": user, "Error": "Upload too large or malformed",
+			})
+			return
+		}
+		// Only once the upload is in: answering a big one early resets the connection, and the browser
+		// shows that instead of this page.
+		if !actingUserMatches(r, user.ID) {
+			render(w, pages["import"], http.StatusConflict, map[string]any{
+				"User": user, "Error": importSessionChanged + " To import into " + user.DisplayName + "'s account, choose the file again.",
 			})
 			return
 		}
