@@ -12,7 +12,7 @@ import (
 var htmlTagRe = regexp.MustCompile(`<[^>]*>`)
 
 func stripHTMLTags(s string) string {
-	return htmlTagRe.ReplaceAllString(s, "")
+	return htmlTagRe.ReplaceAllString(stripInactive.Replace(s), "")
 }
 
 // imgSrcRe extracts an <img>'s src so fieldHasContent can see it as text. [sound:file.mp3]
@@ -104,16 +104,23 @@ var furiganaRe = regexp.MustCompile(`([^\s\[\]]+)\[([^\]]+)\]`)
 
 func furiganaFilter(value string, mode furiganaMode) string {
 	return furiganaRe.ReplaceAllStringFunc(value, func(m string) string {
-		sub := furiganaRe.FindStringSubmatch(m)
+		sub := furiganaRe.FindStringSubmatch(stripInactive.Replace(m))
+		if sub == nil {
+			return m // only cloze marks before the "["
+		}
 		base, reading := sub[1], sub[2]
+		var ruby string
 		switch mode {
 		case furiganaKanjiOnly:
-			return base
+			ruby = base
 		case furiganaKanaOnly:
-			return reading
+			ruby = reading
 		default:
-			return "<ruby>" + base + "<rt>" + reading + "</rt></ruby>"
+			ruby = "<ruby>" + base + "<rt>" + reading + "</rt></ruby>"
 		}
+		// Cloze marks caught in the match go outside the ruby, so a span never splits it.
+		return strings.Repeat(inactiveOpen, strings.Count(m, inactiveOpen)) + ruby +
+			strings.Repeat(inactiveClose, strings.Count(m, inactiveClose))
 	})
 }
 

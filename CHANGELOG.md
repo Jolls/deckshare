@@ -8,6 +8,12 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.38] - 2026-12-25
+
+### Changed
+- Cloze cards wrap the other numbers' clozes in `cloze-inactive`, underlined on the answer side
+  ([#257](https://github.com/Jolls/deckshare/issues/257)).
+
 ## [0.3.37] - 2026-12-25
 
 ### Fixed

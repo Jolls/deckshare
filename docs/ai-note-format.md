@@ -32,8 +32,8 @@ Text: The mitochondria is the {{c1::powerhouse}} of the {{c2::cell}}.
 
 This produces two cards: c1 hides "powerhouse" and reveals "cell" as context; c2 hides "cell"
 and reveals "powerhouse" as context. Every cloze number *other* than the active one on a given
-card shows as plain revealed text on both sides — don't omit the other markers thinking only
-the active one matters.
+card shows its text on both sides (underlined with dots on the answer side) — don't omit the
+other markers thinking only the active one matters.
 
 Optional hint syntax: `{{c1::hidden::hint shown instead of [...]}}`.
 
