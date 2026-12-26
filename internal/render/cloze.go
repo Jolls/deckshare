@@ -6,7 +6,42 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	nethtml "golang.org/x/net/html"
 )
+
+// inactiveOpen and inactiveClose bracket a non-active cloze until markInactive turns them into a
+// span. A span written directly would break an attribute the cloze sits in. Both are Unicode
+// noncharacters, so real field text never contains them.
+const (
+	inactiveOpen  = "\uFDD0"
+	inactiveClose = "\uFDD1"
+)
+
+var (
+	stripInactive = strings.NewReplacer(inactiveOpen, "", inactiveClose, "")
+	spanInactive  = strings.NewReplacer(inactiveOpen, `<span class="cloze-inactive">`, inactiveClose, `</span>`)
+)
+
+// markInactive turns the markers in text into cloze-inactive spans and drops those inside tags
+// and comments.
+func markInactive(fragment string) string {
+	if !strings.Contains(fragment, inactiveOpen) && !strings.Contains(fragment, inactiveClose) {
+		return fragment
+	}
+	var out strings.Builder
+	z := nethtml.NewTokenizer(strings.NewReader(fragment))
+	for {
+		switch z.Next() {
+		case nethtml.ErrorToken:
+			return out.String()
+		case nethtml.TextToken:
+			out.WriteString(spanInactive.Replace(string(z.Raw())))
+		default:
+			out.WriteString(stripInactive.Replace(string(z.Raw())))
+		}
+	}
+}
 
 // clozeSpan is one {{cN::text::hint}} marker in field content.
 type clozeSpan struct {
@@ -121,8 +156,8 @@ func ClozeOrdinals(fields []string) []int32 {
 
 // clozeFilter renders {{cloze:Field}} per architecture.md §8's rule: the active cloze number
 // (ordinal+1) blanks on the question side and reveals highlighted on the answer side; every
-// OTHER cloze number reveals as plain text on BOTH sides, recursively, so a multi-cloze note's
-// non-active clozes read as context instead of vanishing.
+// OTHER cloze number reveals its text on BOTH sides, recursively, marked cloze-inactive on a
+// cloze note type.
 func clozeFilter(value string, ctx *context) string {
 	var out strings.Builder
 	renderClozeRecursive(value, ctx, &out)
@@ -145,6 +180,10 @@ func renderClozeRecursive(s string, ctx *context, out *strings.Builder) {
 			out.WriteString(`<span class="cloze">`)
 			renderClozeRecursive(sp.text, ctx, out)
 			out.WriteString(`</span>`)
+		case ctx.isCloze:
+			out.WriteString(inactiveOpen)
+			renderClozeRecursive(sp.text, ctx, out)
+			out.WriteString(inactiveClose)
 		default:
 			renderClozeRecursive(sp.text, ctx, out)
 		}

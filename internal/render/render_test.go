@@ -2,6 +2,7 @@ package render
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -313,7 +314,7 @@ func TestRenderCard_ClozeWithHintFront(t *testing.T) {
 	}
 }
 
-// The §8 rule's own fixture: the non-active numbers must appear as plain text on BOTH sides.
+// The §8 rule's own fixture: the non-active numbers must appear as text on BOTH sides.
 func TestRenderCard_ClozeMultiActiveBlankedOthersRevealed(t *testing.T) {
 	tmpl := Template{Qfmt: "{{cloze:Text}}", Afmt: "{{cloze:Text}}"}
 	c, err := RenderCard(tmpl, note(Field{"Text", "{{c1::one}} and {{c2::two}}"}), 0, true) // active = c1
@@ -337,7 +338,7 @@ func TestRenderCard_ClozeNested(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderCard: %v", err)
 	}
-	// c1 (inactive) revealed as plain text, recursing into its nested c2 (active) which blanks.
+	// c1 (inactive) revealed, recursing into its nested c2 (active) which blanks.
 	if !strings.Contains(string(c.Question.HTML), "a") || !strings.Contains(string(c.Question.HTML), "[...]") {
 		t.Errorf("question = %q", c.Question.HTML)
 	}
@@ -572,5 +573,114 @@ func TestListText(t *testing.T) {
 		if got := ListText(tc.value); got != tc.want {
 			t.Errorf("%s: ListText(%q) = %q, want %q", tc.name, tc.value, got, tc.want)
 		}
+	}
+}
+
+// Inactive clozes inside an attribute stay bare text (#257).
+func TestRenderCard_ClozeInactiveInAttribute(t *testing.T) {
+	for _, tc := range []struct{ name, tmpl, field, want string }{
+		{"href", "{{cloze:Text}}", `<a href="https://e.com/{{c2::a}}">l</a>`, `href="https://e.com/a"`},
+		{"alt", "{{cloze:Text}}", `<img src="x.jpg" alt="{{c2::a}}">`, `alt="a"`},
+		{"src", "{{cloze:Text}}", `<img src="{{c2::my pic}}.jpg">`, `src="my%20pic.jpg"`},
+		{"template attribute", `<a href="{{cloze:Text}}">l</a>`, `{{c2::https://e.com}}`, `href="https://e.com"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := RenderCard(Template{Qfmt: tc.tmpl, Afmt: tc.tmpl}, note(Field{"Text", tc.field}), 0, true)
+			if err != nil {
+				t.Fatalf("RenderCard: %v", err)
+			}
+			for _, side := range []string{string(c.Question.HTML), string(c.Answer.HTML)} {
+				if !strings.Contains(side, tc.want) {
+					t.Errorf("side = %q, want %q", side, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderCard_ClozeInactiveThroughFilters(t *testing.T) {
+	question := func(t *testing.T, qfmt, field string) string {
+		t.Helper()
+		c, err := RenderCard(Template{Qfmt: qfmt, Afmt: "x"}, note(Field{"Text", field}), 0, true)
+		if err != nil {
+			t.Fatalf("RenderCard: %v", err)
+		}
+		return string(c.Question.HTML)
+	}
+	if got := question(t, "{{text:cloze:Text}}", "{{c1::a}} <b>{{c2::b}}</b>"); got != "[...] b" {
+		t.Errorf("text: question = %q", got)
+	}
+	for _, field := range []string{"{{c2::}}", "{{c2::<br>}}"} {
+		if got := question(t, "{{hint:cloze:Text}}", field); got != "" {
+			t.Errorf("hint %q: question = %q, want empty", field, got)
+		}
+	}
+	for _, field := range []string{"{{c2::漢字}}[かんじ]", "{{c2::字[じ]}}"} {
+		got := question(t, "{{furigana:cloze:Text}}", field)
+		if !regexp.MustCompile(`<ruby>[^<]+<rt>[^<]+</rt></ruby>`).MatchString(got) {
+			t.Errorf("furigana %q: question = %q", field, got)
+		}
+	}
+	if got := question(t, "{{furigana:cloze:Text}}", "{{c2::漢字 }}[x]"); !strings.Contains(got, "[x]") {
+		t.Errorf("furigana with no base: question = %q", got)
+	}
+}
+
+func TestRenderCard_ClozeNonClozeTypeHasNoSpans(t *testing.T) {
+	c, err := RenderCard(Template{Qfmt: "{{cloze:Text}}", Afmt: "{{cloze:Text}}"},
+		note(Field{"Text", "{{c1::a {{c2::b}}}}"}), 0, false)
+	if err != nil {
+		t.Fatalf("RenderCard: %v", err)
+	}
+	if string(c.Question.HTML) != "a b" || string(c.Answer.HTML) != "a b" {
+		t.Errorf("question = %q, answer = %q", c.Question.HTML, c.Answer.HTML)
+	}
+}
+
+func TestRenderCard_ClozeInactiveMarked(t *testing.T) {
+	const field = "{{c1::Paris is the capital of {{c2::France}}}}, which lies in {{c3::Europe}}."
+	c, err := RenderCard(Template{Qfmt: "{{cloze:Text}}", Afmt: "{{cloze:Text}}"}, note(Field{"Text", field}), 0, true)
+	if err != nil {
+		t.Fatalf("RenderCard: %v", err)
+	}
+	const answer = `<span class="cloze">Paris is the capital of <span class="cloze-inactive">France</span></span>, which lies in <span class="cloze-inactive">Europe</span>.`
+	if string(c.Answer.HTML) != answer {
+		t.Errorf("answer = %q", c.Answer.HTML)
+	}
+	const question = `<span class="cloze">[...]</span>, which lies in <span class="cloze-inactive">Europe</span>.`
+	if string(c.Question.HTML) != question {
+		t.Errorf("question = %q", c.Question.HTML)
+	}
+}
+
+func TestRenderCard_ClozeActiveInsideInactive(t *testing.T) {
+	c, err := RenderCard(Template{Qfmt: "{{cloze:Text}}", Afmt: "x"}, note(Field{"Text", "{{c1::a {{c2::b}}}}"}), 1, true)
+	if err != nil {
+		t.Fatalf("RenderCard: %v", err)
+	}
+	const want = `<span class="cloze-inactive">a <span class="cloze">[...]</span></span>`
+	if string(c.Question.HTML) != want {
+		t.Errorf("question = %q", c.Question.HTML)
+	}
+}
+
+func TestRenderCard_ClozeInactiveViaFrontSide(t *testing.T) {
+	c, err := RenderCard(Template{Qfmt: "{{cloze:Text}}", Afmt: "{{FrontSide}}"}, note(Field{"Text", "{{c1::a}} {{c2::b}}"}), 0, true)
+	if err != nil {
+		t.Fatalf("RenderCard: %v", err)
+	}
+	if !strings.Contains(string(c.Answer.HTML), `<span class="cloze-inactive">b</span>`) {
+		t.Errorf("answer = %q", c.Answer.HTML)
+	}
+}
+
+func TestRenderCard_ClozeInactiveFurigana(t *testing.T) {
+	c, err := RenderCard(Template{Qfmt: "x", Afmt: "{{furigana:cloze:Text}}"}, note(Field{"Text", "{{c2::漢字}}[かんじ]"}), 0, true)
+	if err != nil {
+		t.Fatalf("RenderCard: %v", err)
+	}
+	const want = `<span class="cloze-inactive"><ruby>漢字<rt>かんじ</rt></ruby></span>`
+	if string(c.Answer.HTML) != want {
+		t.Errorf("answer = %q", c.Answer.HTML)
 	}
 }

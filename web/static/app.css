@@ -101,6 +101,12 @@
     text-decoration: underline;
 }
 
+/* Clozes of other card numbers (#257), marked on the answer side only. Zero specificity, so a note
+   type's own .cloze-inactive rule wins. */
+:where(.card-answer .cloze-inactive) {
+    text-decoration: underline dotted;
+}
+
 /* Fires whenever the answer's [hidden] attribute is removed -- a browser starts an element's
    animation fresh each time it goes from display:none to rendered, so no JS/Alpine wiring is
    needed to replay this on every reveal. */

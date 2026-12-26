@@ -641,9 +641,13 @@ text — so a single non-nested tokenising pass over `{{...}}` is enough; sectio
 (`{{#Field}}`/`{{^Field}}`/`{{/Field}}`) are the one construct that needs a stack, matched by
 field name on close. Cloze rendering has a rule easy to get half-right: the active cloze number
 (the card's ordinal) blanks to `[...]` or `[hint]` on the front and reveals highlighted on the
-back, but *every other* cloze number in the field reveals as plain text on **both** sides —
-dropping the "other numbers" case makes a multi-cloze note's non-active clozes vanish instead of
-showing as context.
+back, but *every other* cloze number in the field reveals its text on **both** sides, wrapped in
+`<span class="cloze-inactive">` on cloze note types (at any depth) — dropping the "other numbers"
+case makes a multi-cloze note's non-active clozes vanish instead of showing as context. The
+wrapping is done on the assembled side before sanitising, so a cloze inside an HTML attribute
+(a link address) stays bare text. `app.css` gives the class a dotted underline on the answer
+side only, at zero specificity, so note-type CSS overrides it (§20,
+[#257](https://github.com/Jolls/deckshare/issues/257)).
 
 **Sanitise on render** — note content is user-authored HTML and shared decks mean it is *other
 users'* HTML. Card content is untrusted input in the multiuser model, unlike in Anki where it is
@@ -941,6 +945,7 @@ seemed tidier."
 | New-card queue order | Deck-config-driven gather/insertion mode (order added, random, and others, per deck) plus deck-tree limits and learn-ahead, all folding into one cross-deck queue | New cards sort by `cards.import_due_position`: the imported `due` position when the import carried one (#82); a card created in DeckShare joins the end of its deck queue (deck max + 1, #240). Ties, and the few cards still NULL (not new when imported), which sort after every real position, fall back to `card_id`. Preserves the order a user actually saw in Anki without requiring `dconf`/deck-config import; full gather-mode configurability, deck-tree limits, and cross-day interleaving stay unbuilt, tracked under #117 |
 | "Study all decks" button | Anki's deck list has no such button; the closest analogue is a filtered deck manually configured to pull from everywhere | `GET /study` (#169): a one-shot mix, each deck's slice fetched via the *same* per-deck batch path as `/decks/{id}/review` (its own FSRS params, priority, order, capped at its own `rev.perDay`), concatenated and shuffled for one page view. Not a persistent filtered/custom-study deck (previous row) and not the cross-deck queue described in the row above — no new deck-level state, no refill/paging across decks (composite cursor deliberately not built), re-mixed fresh on every visit |
 | Study streak | None built in; the Stats graphs report days studied | A per-user daily streak and five-point star on `/decks` and `/stats` (#336). Not forced by multiuser: it is a motivation feature. It only reads `review_log`, no goal depends on which rating was pressed, and it affects neither scheduling nor export |
+| Inactive cloze styling | `cloze-inactive` spans carry no default styling unless note-type CSS adds it | Same class name, so imported CSS keeps working, plus a default dotted underline on the answer side only (§8, #257). A choice, not forced by multiuser: without it a cloze nested inside the active one reads as one block. Note-type CSS overrides it |
 
 ### Unforced — resolved
 

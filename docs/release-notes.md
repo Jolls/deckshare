@@ -7,9 +7,11 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.37] - 2026-12-25
+## [0.3.38] - 2026-12-25
 
 ### New features
+- Other clozes marked: On the answer side of a cloze card, the words tested by the note's other
+  cards have a dotted underline, including ones nested inside the answer.
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
   Every 7 days studied earns a save that covers a missed day, and you can take weekends off in
   Settings.
