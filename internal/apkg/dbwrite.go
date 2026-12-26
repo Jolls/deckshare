@@ -109,7 +109,7 @@ func Import(ctx context.Context, tx pgx.Tx, ownerID pgtype.UUID, col *IrCollecti
 		}
 	}
 
-	cardHasReviews, err := importReviews(ctx, tx, q, ownerID, col.Reviews, cards, &result)
+	cardHasReviews, err := importReviews(ctx, tx, q, ownerID, col.Reviews, col.Cards, cards, now, &result)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -474,7 +474,7 @@ func reviewKindToState(kind int16) int16 {
 // importReviews inserts each review_log row and replays the affected card's history through the
 // scheduler -- apkg-format.md's preferred warm-start over seeding from a snapshot. Returns which
 // cards received at least one review, so seedCardStates knows which ones to skip.
-func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype.UUID, reviews []IrReview, cards importedCards, result *ImportResult) (map[int64]bool, error) {
+func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype.UUID, reviews []IrReview, irCards []IrCard, cards importedCards, now time.Time, result *ImportResult) (map[int64]bool, error) {
 	// Grouped in first-appearance order rather than iterated as a map: ImportResult.Warnings is
 	// shown to the importing user, and map iteration is randomised per process, so the same
 	// package would otherwise report its warnings in a different order every run.
@@ -485,6 +485,13 @@ func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype
 			order = append(order, r.CardAnkiID)
 		}
 		byCard[r.CardAnkiID] = append(byCard[r.CardAnkiID], r)
+	}
+
+	settings := make(map[int64]IrCard)
+	for _, c := range irCards {
+		if c.Suspended || c.Flag != 0 {
+			settings[c.AnkiID] = c
+		}
 	}
 
 	cardHasReviews := make(map[int64]bool, len(byCard))
@@ -522,6 +529,17 @@ func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype
 		params, err := paramsCache.Get(ctx, q, ownerID, cards.DeckByAnkiID[cardAnkiID])
 		if err != nil {
 			return nil, fmt.Errorf("apkg: resolving fsrs params for card (anki_id %d): %w", cardAnkiID, err)
+		}
+		// Before the replay, which leaves suspended and flag alone (#356): a card new to this user gets
+		// them from the package, and one they already have progress on keeps its own (DO NOTHING). The
+		// replay overwrites everything else in this row.
+		if c, ok := settings[cardAnkiID]; ok {
+			if _, err := q.SeedImportedUserCardState(ctx, db.SeedImportedUserCardStateParams{
+				UserID: ownerID, CardID: cardID, Due: pgtype.Timestamptz{Time: now, Valid: true},
+				Suspended: c.Suspended, Flag: c.Flag,
+			}); err != nil {
+				return nil, fmt.Errorf("apkg: seeding suspension and flag for card (anki_id %d): %w", cardAnkiID, err)
+			}
 		}
 		if _, err := review.ReplayCard(ctx, tx, params, ownerID, cardID); err != nil {
 			return nil, fmt.Errorf("apkg: replaying review history for card (anki_id %d): %w", cardAnkiID, err)
@@ -613,7 +631,7 @@ func seedDeckRetention(ctx context.Context, q *db.Queries, ownerID pgtype.UUID, 
 }
 
 // seedCardStates writes user_card_state for a card that carries scheduling state but has zero
-// imported reviews. ir.Factor is never written anywhere -- SM-2 ease is meaningless under FSRS.
+// imported reviews; importReviews writes the rest. ir.Factor is never written anywhere -- SM-2 ease is meaningless under FSRS.
 func seedCardStates(ctx context.Context, q *db.Queries, ownerID pgtype.UUID, cards []IrCard, cardByAnkiID map[int64]pgtype.UUID, cardHasReviews map[int64]bool, now time.Time, result *ImportResult) error {
 	for _, c := range cards {
 		if cardHasReviews[c.AnkiID] {
