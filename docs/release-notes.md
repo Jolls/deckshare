@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.39] - 2026-12-25
+## [0.3.40] - 2026-12-25
 
 ### New features
 - Other clozes marked: On the answer side of a cloze card, the words tested by the note's other
@@ -55,7 +55,7 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - SVG images: Decks that use `.svg` images, such as flag decks, now display them instead of a
   broken image, with no need to clear your browser's cache.
 - Image names: Images with spaces or accented characters in their file names now display.
-- Moving notes: A note's images now follow it when you move it to another deck.
+- Moving notes: A note's images and audio now follow it when you move it to another deck.
 - Cards you add yourself: They now join the end of the deck's new-card queue in the order you
   added them, and keep that order when you export the deck.
 - Importing a deck no longer misreads out-of-range values in a review history, which could turn
@@ -68,6 +68,9 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Importing the same deck twice at once, such as by double-clicking Import, no longer shows an error.
 - Tags from AI import: A tag of several words is now joined with underscores, like heart_failure, so
   you can search for it and remove it. Tags you already have are fixed too.
+- Exporting a deck: The file now includes the deck's images and audio. Decks made with AI import can be
+  exported too.
+- Re-importing a deck you exported no longer counts your reviews twice.
 - Importing from Anki: Suspended cards that you had already studied stay suspended.
 - Note types, tags and deck names now have sensible size limits.
 

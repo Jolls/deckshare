@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -48,7 +50,7 @@ func Write(col *IrCollection, w io.Writer) error {
 		return err
 	}
 	for _, m := range col.Media {
-		if err := writeZipMember(zw, m.Index, m.Data); err != nil {
+		if err := writeMediaMember(zw, m); err != nil {
 			return err
 		}
 	}
@@ -65,6 +67,28 @@ func writeZipMember(zw *zip.Writer, name string, data []byte) error {
 	}
 	if _, err := fw.Write(data); err != nil {
 		return fmt.Errorf("apkg: writing zip member %q: %w", name, err)
+	}
+	return nil
+}
+
+func writeMediaMember(zw *zip.Writer, m IrMedia) error {
+	if m.Open == nil {
+		return writeZipMember(zw, m.Index, m.Data)
+	}
+	f, err := m.Open()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // deleted since the export read the database; readers skip an entry with no file
+	}
+	if err != nil {
+		return fmt.Errorf("apkg: opening media file %q: %w", m.Filename, err)
+	}
+	defer closeQuietly(f)
+	fw, err := zw.CreateHeader(&zip.FileHeader{Name: m.Index, Method: zip.Store})
+	if err != nil {
+		return fmt.Errorf("apkg: creating zip member %q: %w", m.Index, err)
+	}
+	if _, err := io.Copy(fw, f); err != nil {
+		return fmt.Errorf("apkg: writing media file %q: %w", m.Filename, err)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package apkg
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -494,6 +496,22 @@ func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype
 		}
 	}
 
+	cardIDs := make([]pgtype.UUID, 0, len(order))
+	for _, cardAnkiID := range order {
+		if id, ok := cards.IDByAnkiID[cardAnkiID]; ok {
+			cardIDs = append(cardIDs, id)
+		}
+	}
+	loggedRows, err := q.ListReviewsForImport(ctx, db.ListReviewsForImportParams{UserID: ownerID, CardIds: cardIDs})
+	if err != nil {
+		return nil, fmt.Errorf("apkg: listing reviews already logged: %w", err)
+	}
+	logged := make(map[pgtype.UUID][]db.ListReviewsForImportRow)
+	for _, l := range loggedRows {
+		logged[l.CardID] = append(logged[l.CardID], l)
+	}
+	runs := reviewIDRuns(reviews)
+
 	cardHasReviews := make(map[int64]bool, len(byCard))
 	paramsCache := review.NewParamsCache()
 
@@ -504,7 +522,7 @@ func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype
 			continue
 		}
 
-		for _, r := range byCard[cardAnkiID] {
+		for _, r := range unloggedReviews(byCard[cardAnkiID], logged[cardID], runs) {
 			n, err := q.InsertImportedReviewLog(ctx, db.InsertImportedReviewLogParams{
 				UserID:              ownerID,
 				CardID:              cardID,
@@ -548,6 +566,70 @@ func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype
 		cardHasReviews[cardAnkiID] = true
 	}
 	return cardHasReviews, nil
+}
+
+// reviewIDRuns maps each review id to the earliest instant it can have been moved from. Export moves a
+// review whose id is taken up to the next free one (uniqueAnkiIDs), so that is the start of the unbroken
+// run of ids it ends. Another app may have dropped some of those ids since, so it is at least 100 ms:
+// nobody gives a card the same rating twice in that time.
+func reviewIDRuns(reviews []IrReview) map[int64]int64 {
+	ids := make([]int64, len(reviews))
+	for i, r := range reviews {
+		ids[i] = r.AnkiID
+	}
+	slices.Sort(ids)
+	runs := make(map[int64]int64, len(ids))
+	for _, id := range ids {
+		start, ok := runs[id-1]
+		if !ok {
+			start = id
+		}
+		runs[id] = start
+	}
+	for id, start := range runs {
+		runs[id] = min(start, id-100)
+	}
+	return runs
+}
+
+// unloggedReviews returns one card's reviews that logged, its reviews already in review_log, doesn't have.
+// The dedup key (user, card, anki_id) misses two that a user's own export holds: one made in DeckShare,
+// which has no anki_id, and one whose id export moved. Logging either again would be permanently wrong
+// training data (CLAUDE.md §2.5), and so would dropping a real one, so each logged review accounts for at
+// most one arriving review with its rating. logged is in time order.
+func unloggedReviews(reviews []IrReview, logged []db.ListReviewsForImportRow, runs map[int64]int64) []IrReview {
+	if len(logged) == 0 {
+		return reviews
+	}
+	used := make([]bool, len(logged))
+	byAnkiID := make(map[int64]int, len(logged))
+	byRating := map[int16][]int{}
+	for i, l := range logged {
+		if l.AnkiID.Valid {
+			byAnkiID[l.AnkiID.Int64] = i
+		}
+		byRating[l.Rating] = append(byRating[l.Rating], i)
+	}
+	at := func(i int) int64 { return logged[i].ReviewedAt.Time.UnixMilli() }
+
+	var out []IrReview
+	for _, r := range slices.SortedStableFunc(slices.Values(reviews), func(a, b IrReview) int { return cmp.Compare(a.AnkiID, b.AnkiID) }) {
+		if i, ok := byAnkiID[r.AnkiID]; ok {
+			used[i] = true
+			continue
+		}
+		left := byRating[r.Rating]
+		for len(left) > 0 && (used[left[0]] || at(left[0]) < runs[r.AnkiID]) {
+			left = left[1:]
+		}
+		if len(left) > 0 && at(left[0]) <= r.AnkiID {
+			left = left[1:]
+		} else {
+			out = append(out, r)
+		}
+		byRating[r.Rating] = left
+	}
+	return out
 }
 
 func durationMsParam(ms int32) pgtype.Int4 {

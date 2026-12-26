@@ -144,3 +144,42 @@ func TestMediaFilenames(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaNamesIn(t *testing.T) {
+	tests := []struct{ name, text, want string }{
+		{"img", `<img src="a.jpg">`, "a.jpg"},
+		{"single quotes", `<img src='a b.jpg'>`, "a b.jpg"},
+		{"unquoted", `<IMG class=x SRC=a.jpg>`, "a.jpg"},
+		{"entity", `<img src="a&amp;b.jpg">`, "a&b.jpg"},
+		{"percent-encoded", `<img src="a%20b.jpg">`, "a b.jpg"},
+		{"decomposed accent", "<img src=\"cafe\u0301.jpg\">", "caf\u00e9.jpg"},
+		{"after a quoted >", `<img alt="a > b" src="c.jpg">`, "c.jpg"},
+		{"stray quote after src", `<img src="a.jpg"">`, "a.jpg"},
+		{"stray quote after alt", `<img src="a.jpg" alt=5">`, "a.jpg"},
+		{"stray apostrophe", `<img alt=it's src=a.jpg>`, "a.jpg"},
+		{"second attribute", `<video poster="p.png" src="v.mp4">`, "v.mp4"},
+		{"object", `<object data="d.svg"></object>`, "d.svg"},
+		{"stylesheet", `<link rel="stylesheet" href="_s.css">`, "_s.css"},
+		{"sound", `[sound:猫 1.mp3]`, "猫 1.mp3"},
+		{"sound entity", `[sound:a&amp;b.mp3]`, "a&b.mp3"},
+		{"sound in cloze", `{{c1::[sound:a.mp3]::hint}}`, "a.mp3"},
+		{"css", `@font-face { src: url('_f.ttf') }`, "_f.ttf"},
+		{"css unquoted", `.card { background: URL( bg.png ) }`, "bg.png"},
+		{"css fragment", `@font-face { src: url('a.eot?#iefix') }`, "a.eot"},
+		{"img fragment", `<img src="it&#39;s.svg#star">`, "it's.svg"},
+		{"name with a #", `<img src="a#1.png">`, "a#1.png"},
+		{"css import", `@import "theme.css";`, "theme.css"},
+		{"css import single quotes", `@IMPORT 'my theme.css' screen;`, "my theme.css"},
+		{"style attribute", `<div style="background:url(&quot;bg.png&quot;)">`, "bg.png"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := MediaNamesIn(tt.text); !slices.Contains(got, tt.want) {
+				t.Errorf("MediaNamesIn(%q) = %q, missing %q", tt.text, got, tt.want)
+			}
+		})
+	}
+	if got := MediaNamesIn(`src="a.jpg" sound:b.mp3 1 < 2`); len(got) != 0 {
+		t.Errorf("plain text: MediaNamesIn = %q, want none", got)
+	}
+}

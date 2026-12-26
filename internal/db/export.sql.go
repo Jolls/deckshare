@@ -142,6 +142,39 @@ func (q *Queries) ListFieldsForDeckExport(ctx context.Context, arg ListFieldsFor
 	return items, nil
 }
 
+const listMediaRefsForDeckExport = `-- name: ListMediaRefsForDeckExport :many
+SELECT mr.deck_id, mr.filename, mr.sha256 FROM media_refs mr
+JOIN deck_access da ON da.deck_id = mr.deck_id AND da.user_id = $1 AND da.can_view
+WHERE mr.deck_id = $2
+ORDER BY mr.filename
+`
+
+type ListMediaRefsForDeckExportParams struct {
+	CallerID pgtype.UUID
+	DeckID   pgtype.UUID
+}
+
+// Every file the deck has a ref to; dbexport.go keeps the ones the exported notes use.
+func (q *Queries) ListMediaRefsForDeckExport(ctx context.Context, arg ListMediaRefsForDeckExportParams) ([]MediaRef, error) {
+	rows, err := q.db.Query(ctx, listMediaRefsForDeckExport, arg.CallerID, arg.DeckID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MediaRef
+	for rows.Next() {
+		var i MediaRef
+		if err := rows.Scan(&i.DeckID, &i.Filename, &i.Sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNoteTypesForDeckExport = `-- name: ListNoteTypesForDeckExport :many
 SELECT nt.id, nt.owner_id, nt.name, nt.css, nt.is_cloze, nt.sort_field_idx, nt.anki_id FROM note_types nt
 JOIN deck_access da ON da.deck_id = $1 AND da.user_id = $2 AND da.can_view
