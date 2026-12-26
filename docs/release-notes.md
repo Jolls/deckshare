@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.40] - 2026-12-25
+## [0.3.41] - 2026-12-25
 
 ### New features
 - Other clozes marked: On the answer side of a cloze card, the words tested by the note's other
@@ -37,6 +37,8 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Nested decks: Decks with names like Spanish::Verbs now appear indented under their parent deck.
 - Browse notes: Search the notes in all your decks by text, tag or deck, from Browse notes on the decks
   page or Search notes on a deck.
+- Export all decks: Download every deck you own, with your progress, images and audio, as one file from
+  the Decks page. Decks shared with you are not included.
 - Note preview: Editing a note now shows its preview, images included, as soon as the page opens.
 - Release notes: This page, and a bar that appears after an update.
 - Password reset links: An admin can generate a one-time link if you forget your password.

@@ -189,6 +189,7 @@ func TestRoutes_NoSession(t *testing.T) {
 		{"GET", "/import", 303, "/login"},
 		{"GET", "/notes", 303, "/login"},
 		{"GET", "/decks/00000000-0000-0000-0000-000000000000/export", 303, "/login"},
+		{"GET", "/decks/export", 303, "/login"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {

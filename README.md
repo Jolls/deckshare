@@ -254,8 +254,8 @@ the AnkiWeb sense, hosting separate collections side by side (see "Why this exis
 Nothing yet lets one of those users share a deck with another: this milestone builds
 `deck_access` grant/revoke so co-authoring a deck while each author keeps a private review
 history actually works; tightens `.apkg`/`.colpkg` import/export fidelity against desktop Anki
-collections (a couple of known scheduling-state gaps on import, plus full-collection `.colpkg`
-export); and adds LLM-generated cards via the documented paste-in text format described below.
+collections (a couple of known scheduling-state gaps on import, plus exporting every deck you own in
+one `.apkg`); and adds LLM-generated cards via the documented paste-in text format described below.
 
 **Milestone 3 — Classroom**
 The layer on top of Milestone 2's sharing mechanism: instructor assigns a deck to a cohort, sees

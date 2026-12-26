@@ -105,6 +105,35 @@ func MediaNamesIn(text string) []string {
 	return names
 }
 
+// RenameMediaRefs adds a suffix to the file name in each media reference in text. suffix returns what to
+// add for a file, or false for a name that is not one. Only the name's own spelling is touched, so
+// whatever escapes it has are kept.
+func RenameMediaRefs(text string, suffix func(name string) (string, bool)) string {
+	return mapMediaRefs(text, func(ref string) string { return RenameMediaRef(ref, suffix) })
+}
+
+// RenameMediaRef is RenameMediaRefs for text that is nothing but one reference, such as a field a
+// template puts inside <img src="{{Image}}">.
+func RenameMediaRef(ref string, suffix func(name string) (string, bool)) string {
+	for _, part := range refParts(ref) {
+		for _, name := range partNames(part) {
+			if s, ok := suffix(name); ok {
+				return AddNameSuffix(part, s) + ref[len(part):]
+			}
+		}
+	}
+	return ref
+}
+
+// AddNameSuffix puts suffix before the extension: "cat.jpg" and "-2" make "cat-2.jpg".
+func AddNameSuffix(name, suffix string) string {
+	i := strings.LastIndexByte(name, '.')
+	if i < 0 {
+		i = len(name)
+	}
+	return name[:i] + suffix + name[i:]
+}
+
 // refParts lists the parts of a reference that could be its file name: all of it, or what comes before a
 // "?" or "#" (font.eot?#iefix, icons.svg#star). A name can contain either, so every cut is a candidate.
 func refParts(ref string) []string {

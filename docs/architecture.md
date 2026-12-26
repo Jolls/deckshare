@@ -110,7 +110,8 @@ db` reader/writer pair for schema 11, and reader-only for schema 18 -- its core 
 numbers are now verified against a real export ([#61](https://github.com/Jolls/deckshare/issues/61)),
 but the writer stays schema-11-only by design (every Anki version can read it, so there is no
 compatibility reason to emit schema 18). `Export`
-(db -> IR) and `Write`/`WriteFile` (IR -> `.apkg`) mirror `Import`/`Read` in reverse: each row
+(db -> IR) and `Write`/`WriteFile` (IR -> `.apkg`) mirror `Import`/`Read` in reverse, for one deck
+or for every deck the caller owns ([#84](https://github.com/Jolls/deckshare/issues/84)): each row
 keeps its original `anki_id` when one was imported and no earlier row in the package has it, and
 otherwise takes the first free id counting up from its own creation or review time in milliseconds,
 or from a fold of its UUID when no timestamp column exists
@@ -119,7 +120,7 @@ types use go in with it. `deriveCardScheduling` reconstructs Anki's `type`/`queu
 `user_card_state` plus go-fsrs's `State` (which shares Anki's 0–3 numbering for new/learning/
 review/relearning). Export is lossy in one direction by construction (apkg-format.md's Export
 section): a shared deck's other reviewers' progress cannot fit in a single Anki collection, so
-only the exporting owner's own `user_card_state`/`review_log` rows are flattened back onto card
+only the exporting user's own `user_card_state`/`review_log` rows are flattened back onto card
 rows, and since DeckShare persists no package-wide creation instant, `col.crt` is synthesised from
 the earliest exported review-state due date rather than carried through.
 
@@ -749,8 +750,9 @@ adjacent ones, without reaching into the classroom layer:
   `deck_access`-shaped read path.
 - **Desktop Anki migration, made faithful.** `.apkg`/`.colpkg` import already lands a collection
   intact; two known fidelity gaps remain open (desired retention and new-card queue order both
-  silently diverge from the source collection on import), and full-collection `.colpkg` export
-  — the round trip back out — isn't scoped yet (routes.md, "Import / export").
+  silently diverge from the source collection on import), and the way back out is one
+  `.apkg` of every deck you own ([#84](https://github.com/Jolls/deckshare/issues/84)), not a `.colpkg`,
+  which is expected to replace the whole collection on import.
 - **LLM-generated cards**, in the shape the "Explicitly not doing" bullet below already commits
   to: a documented paste-in text format, not an API integration.
 

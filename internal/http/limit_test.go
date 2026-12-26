@@ -222,6 +222,7 @@ func TestImportExport_ShareSlots(t *testing.T) {
 	if bytes.HasPrefix(w.Body.Bytes(), []byte("PK\x03\x04")) {
 		t.Error("a package body was sent with every slot taken")
 	}
+	assertBusy(t, doRequest(handler, "GET", "/decks/export", "", cookie, ""))
 }
 
 // The slot is taken only once the upload has been read: a client trickling its body (the server
@@ -270,7 +271,7 @@ func TestExportRoute_SlotNotHeldWhileSending(t *testing.T) {
 	if up.Code != http.StatusSeeOther {
 		t.Fatalf("setup import status = %d, want 303", up.Code)
 	}
-	for _, path := range []string{up.Header().Get("Location") + "/export"} {
+	for _, path := range []string{up.Header().Get("Location") + "/export", "/decks/export"} {
 		w := &downloadWriter{ResponseRecorder: httptest.NewRecorder(), slots: slots, held: -1}
 		req := httptest.NewRequest("GET", path, nil)
 		req.AddCookie(cookie)
