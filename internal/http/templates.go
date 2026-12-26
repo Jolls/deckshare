@@ -68,7 +68,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 // responses (internal/http/review.go).
 func parseFragments() (map[string]*template.Template, error) {
 	fragments := map[string]*template.Template{}
-	for _, name := range []string{"review_cards", "note_preview", "flag_status"} {
+	for _, name := range []string{"review_cards", "note_preview", "flag_status", "accounts_menu"} {
 		t, err := template.ParseFS(web.Templates, "templates/"+name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("parse %s fragment: %w", name, err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/Jolls/deckshare/internal/auth"
@@ -248,5 +249,61 @@ func TestCardStateRoutes_AccessControl(t *testing.T) {
 	if n := countRows(t, tx, `SELECT count(*) FROM user_card_state WHERE card_id = $1 AND user_id = $2 AND suspended`,
 		cardID, ownerID); n != 0 {
 		t.Error("the cross-deck suspend attempt must not have suspended the card")
+	}
+}
+
+// sharedCard is one card in a deck two accounts can study, seen from the student's session.
+type sharedCard struct {
+	handler            http.Handler
+	deckID, cardID     string
+	ownerID, studentID string
+	student            *http.Cookie
+}
+
+func newSharedCard(t *testing.T, tx pgx.Tx) sharedCard {
+	t.Helper()
+	ctx := context.Background()
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	ownerCookie, ownerEmail := signUpAs(t, a, "Owner")
+	sc := sharedCard{handler: handler, ownerID: userID(t, ctx, tx, ownerEmail)}
+	sc.deckID, sc.cardID = setupOneCard(t, tx, handler, ownerCookie)
+	studentCookie, studentEmail := signUpAs(t, a, "Student")
+	sc.student, sc.studentID = studentCookie, userID(t, ctx, tx, studentEmail)
+	// can_study, deliberately: without it a write would be refused for the wrong reason.
+	if _, err := tx.Exec(ctx, `INSERT INTO deck_access (deck_id, user_id, can_view, can_study) VALUES ($1, $2, true, true)`,
+		sc.deckID, sc.studentID); err != nil {
+		t.Fatalf("grant student access: %v", err)
+	}
+	return sc
+}
+
+func TestCardState_MatchingUserIsAccepted(t *testing.T) {
+	tx := beginTx(t)
+	sc := newSharedCard(t, tx)
+	w := doRequest(sc.handler, "POST", "/decks/"+sc.deckID+"/cards/state?u="+sc.studentID,
+		url.Values{"cardId": {sc.cardID}, "suspend": {"1"}}.Encode(), sc.student, "http://example.com")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if n := countRows(t, tx, `SELECT count(*) FROM user_card_state WHERE card_id = $1 AND user_id = $2 AND suspended`,
+		sc.cardID, sc.studentID); n != 1 {
+		t.Errorf("suspended rows for the student = %d, want 1", n)
+	}
+}
+
+// #179: the reviewer's other writes are refused like a grade batch when the tab's account isn't the
+// session's. The caller may study the card, so nothing else refuses the write.
+func TestCardState_RejectsSwitchedAwaySession(t *testing.T) {
+	tx := beginTx(t)
+	sc := newSharedCard(t, tx)
+	for _, u := range []string{sc.ownerID, "not-a-uuid"} {
+		w := doRequest(sc.handler, "POST", "/decks/"+sc.deckID+"/cards/state?u="+u,
+			url.Values{"cardId": {sc.cardID}, "suspend": {"1"}}.Encode(), sc.student, "http://example.com")
+		if w.Code != http.StatusConflict {
+			t.Errorf("u=%s: status = %d, want 409: %s", u, w.Code, w.Body.String())
+		}
+	}
+	if n := countRows(t, tx, `SELECT count(*) FROM user_card_state WHERE card_id = $1`, sc.cardID); n != 0 {
+		t.Errorf("user_card_state rows for the card = %d, want 0", n)
 	}
 }

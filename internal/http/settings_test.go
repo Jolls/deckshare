@@ -98,7 +98,7 @@ func TestPostSettingsPasswordWithoutOrigin_403(t *testing.T) {
 		t.Errorf("status = %d, want 403", w.Code)
 	}
 
-	if _, _, err := a.Login(context.Background(), "1.2.3.4", email, "correct-horse-battery"); err != nil {
+	if _, _, err := a.Login(context.Background(), "1.2.3.4", email, "correct-horse-battery", ""); err != nil {
 		t.Error("old password should still work: password was changed despite missing Origin")
 	}
 }
@@ -132,10 +132,10 @@ func TestSettingsPasswordGoldenPath(t *testing.T) {
 		t.Fatalf("status = %d, want 200", w.Code)
 	}
 
-	if _, _, err := a.Login(context.Background(), "1.2.3.4", email, "new-correct-horse-battery"); err != nil {
+	if _, _, err := a.Login(context.Background(), "1.2.3.4", email, "new-correct-horse-battery", ""); err != nil {
 		t.Errorf("login with new password should succeed: %v", err)
 	}
-	if _, _, err := a.Login(context.Background(), "1.2.3.4", email, "correct-horse-battery"); err == nil {
+	if _, _, err := a.Login(context.Background(), "1.2.3.4", email, "correct-horse-battery", ""); err == nil {
 		t.Error("login with old password should fail")
 	}
 
@@ -219,7 +219,7 @@ func TestSettingsPasswordMismatch(t *testing.T) {
 		t.Fatalf("status = %d, want 400", w.Code)
 	}
 
-	if _, _, err := a.Login(context.Background(), "1.2.3.4", email, "correct-horse-battery"); err != nil {
+	if _, _, err := a.Login(context.Background(), "1.2.3.4", email, "correct-horse-battery", ""); err != nil {
 		t.Error("password hash should be unchanged after a mismatched confirmation")
 	}
 }

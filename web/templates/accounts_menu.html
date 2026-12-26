@@ -1,0 +1,24 @@
+{{define "accounts_menu"}}
+{{range .Members}}
+<li>
+    {{if .Active}}
+    <strong>{{.DisplayName}}</strong> <small>{{.Email}} (current)</small>
+    {{else}}
+    <form method="post" action="/accounts/switch">
+        <input type="hidden" name="user_id" value="{{.ID}}">
+        <button type="submit" class="outline btn-sm">Switch to {{.DisplayName}}</button>
+    </form>
+    <form method="post" action="/accounts/remove">
+        <input type="hidden" name="user_id" value="{{.ID}}">
+        <button type="submit" class="outline secondary btn-sm" aria-label="Sign out {{.DisplayName}}">Sign out</button>
+    </form>
+    <small>{{.Email}}</small>
+    {{end}}
+</li>
+{{end}}
+<li><a href="/login?add=1">Add another account</a></li>
+<li><form method="post" action="/logout"><button type="submit" class="outline btn-sm">Log out</button></form></li>
+{{if gt (len .Members) 1}}
+<li><form method="post" action="/logout/all"><button type="submit" class="outline btn-sm">Log out of all accounts</button></form></li>
+{{end}}
+{{end}}

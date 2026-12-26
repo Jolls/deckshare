@@ -1,7 +1,7 @@
 {{define "content"}}
-<h1>Log in</h1>
+<h1>{{if .Add}}Add another account{{else}}Log in{{end}}</h1>
 {{template "errorMsg" .Error}}
-<form method="post" action="/login">
+<form method="post" action="/login" data-submit-once>
     <label for="email">Email</label>
     <input type="email" id="email" name="email" value="{{.Email}}" required>
 
@@ -10,5 +10,11 @@
 
     <button type="submit">Log in</button>
 </form>
+<script src="/static/submit_once.js" defer></script>
+{{if .Add}}
+<p>You can then switch between your accounts from the menu at the top of the page, without a password.</p>
+<p><a href="/decks">Cancel</a></p>
+{{else}}
 <p><a href="/signup">Need an account? Sign up</a></p>
+{{end}}
 {{end}}

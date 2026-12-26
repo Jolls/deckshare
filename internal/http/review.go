@@ -152,6 +152,11 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 			unauthenticatedJSON(w)
 			return
 		}
+		// Cards due for this account would join the other's queue, to be graded once it is active again.
+		if !actingUserMatches(r, user.ID) {
+			sessionChangedJSON(w)
+			return
+		}
 		var deckID pgtype.UUID
 		if err := deckID.Scan(r.URL.Query().Get("deck")); err != nil {
 			badRequest(w)
@@ -325,11 +330,12 @@ func unauthenticatedJSON(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthenticated"})
 }
 
-// sessionChangedJSON answers a batch whose ?u= names an account other than the session's (#178).
-// The session cookie is browser-wide, so the acting account can change under a tab still holding
-// graded events; without this, a deck shared with the new account would take those grades into the
-// wrong user's user_card_state and review_log -- silent, unrecoverable (CLAUDE.md §2.5). 409 rather
-// than 403: nothing about the request is unauthorised, it is stale, and review.js must not retry it.
+// sessionChangedJSON answers a write from the reviewer whose ?u= names an account other than the
+// session's (#178). The session cookie is browser-wide, so the acting account can change under a tab
+// still holding graded events; without this, a deck shared with the new account would take those
+// grades into the wrong user's user_card_state and review_log -- silent, unrecoverable (CLAUDE.md
+// §2.5). 409 rather than 403: nothing about the request is unauthorised, it is stale, and review.js
+// must not retry it.
 func sessionChangedJSON(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusConflict)

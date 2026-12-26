@@ -48,14 +48,17 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
 			}
-			ClearSessionCookie(w)
+			// The cookie is left alone: another tab may have replaced it since this request was sent
+			// (#179), and clearing it would sign that tab's accounts out. A dead one does no harm.
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		ctx = context.WithValue(ctx, ctxKey{}, row.User)
 
-		if time.Until(row.ExpiresAt.Time) < RenewThreshold {
+		// Only on a GET: the answer to a slow upload could arrive after a switch in another tab and put
+		// the browser back on this account (#179).
+		if r.Method == http.MethodGet && time.Until(row.ExpiresAt.Time) < RenewThreshold {
 			newExpiry := time.Now().Add(SessionLifetime)
 			err := s.q.RenewSession(ctx, db.RenewSessionParams{
 				ID:        hashToken(cookie.Value),

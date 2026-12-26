@@ -47,6 +47,10 @@ func registerFlagRoutes(mux *http.ServeMux, store db.Beginner, pages, fragments 
 	// still must not navigate the page away from the reviewer).
 	mux.Handle("POST /decks/{id}/cards/flags", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
+		if !actingUserMatches(r, user.ID) {
+			sessionChangedJSON(w)
+			return
+		}
 		deckID, ok := pathUUID(r, "id")
 		if !ok {
 			notFound(w)

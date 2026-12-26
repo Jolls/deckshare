@@ -21,6 +21,10 @@ import (
 func registerCardStateRoutes(mux *http.ServeMux, store db.Beginner, now func() time.Time) {
 	mux.Handle("POST /decks/{id}/cards/state", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
+		if !actingUserMatches(r, user.ID) {
+			sessionChangedJSON(w)
+			return
+		}
 		deckID, ok := pathUUID(r, "id")
 		if !ok {
 			notFound(w)

@@ -768,6 +768,7 @@ func TestReviewRoutes_AccessControl(t *testing.T) {
 		{"no session GET next", "/api/reviews/next?deck=" + deckID + "&cursor=", nil, http.StatusUnauthorized},
 		{"stranger GET next", "/api/reviews/next?deck=" + deckID + "&cursor=", strangerCookie, http.StatusNotFound},
 		{"owner GET next", "/api/reviews/next?deck=" + deckID + "&cursor=", ownerCookie, http.StatusOK},
+		{"owner GET next for another account's tab", "/api/reviews/next?deck=" + deckID + "&cursor=&u=" + deckID, ownerCookie, http.StatusConflict},
 		// #172: extraRounds must not widen what a user can see -- same 404 as the un-flagged
 		// request for a no-access (stranger) or view-only (no can_study) deck (CLAUDE.md §10.5).
 		{"stranger GET next w/ extraRounds", "/api/reviews/next?deck=" + deckID + "&cursor=&extraRounds=1", strangerCookie, http.StatusNotFound},

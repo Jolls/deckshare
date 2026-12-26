@@ -192,6 +192,45 @@ details > summary ~ * {
     object-fit: cover;
 }
 
+/* Account switcher (#179): Pico's dropdown without the border and arrow that every other <details>
+   gets above. When open, Pico uses ::before as a full-page layer that closes the menu on an outside
+   click, so it must not be rotated like that arrow. */
+details.account-switcher {
+    border: 0;
+}
+
+details.account-switcher:not([open]) > summary::before {
+    content: none;
+}
+
+details.account-switcher[open] > summary::before {
+    margin: 0;
+    transform: none;
+}
+
+/* Pico never wraps a dropdown's rows, which would push the emails off a phone's screen. */
+details.account-switcher > summary + ul {
+    width: max-content;
+    min-width: 0;
+    max-width: min(30rem, calc(100vw - 2rem));
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.account-switcher .account-identity {
+    display: inline-flex;
+}
+
+.account-switcher form {
+    display: inline-block;
+    margin: 0;
+}
+
+.account-switcher button {
+    width: auto;
+    margin: 0;
+}
+
 /* Resolved decision (#175 Q4): hidden on the reviewer and study-all pages -- a persistent bar
    costs vertical space on a phone, and a later issue hangs account-switch/lock controls off this
    bar, which must not sit one mis-tap from a grading button. layout.html sets this class on

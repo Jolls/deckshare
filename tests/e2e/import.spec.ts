@@ -33,5 +33,5 @@ test('a file that is not a package shows an error', async ({ page }) => {
   await page.getByRole('button', { name: 'Import' }).click();
 
   await expect(page.getByText('Could not read package')).toBeVisible();
-  await expect(page).toHaveURL(/\/import$/);
+  await expect(page).toHaveURL(/\/import\?u=/);
 });

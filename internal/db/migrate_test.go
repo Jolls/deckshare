@@ -325,3 +325,36 @@ func TestMigrate_00029JoinsSpacedTags(t *testing.T) {
 		}
 	}
 }
+
+// #179: sessions that exist when 00030 runs stay signed in, each alone in a set of its own.
+func TestMigrate_00030GivesEachSessionItsOwnSet(t *testing.T) {
+	pool := migrationPool(t)
+	ctx := context.Background()
+	migrateToBefore(t, pool, "00030_")
+
+	seed, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin seed tx: %v", err)
+	}
+	first, second := mustUser(t, seed), mustUser(t, seed)
+	want := []string{"first-a", "first-b", "second-a"}
+	for i, user := range []pgtype.UUID{first, first, second} {
+		if _, err := seed.Exec(ctx, `INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + interval '1 day')`,
+			want[i], user); err != nil {
+			t.Fatalf("seed session %s: %v", want[i], err)
+		}
+	}
+	if err := seed.Commit(ctx); err != nil {
+		t.Fatalf("commit seed: %v", err)
+	}
+
+	if _, err := Migrate(ctx, pool, deckshare.Migrations()); err != nil {
+		t.Fatalf("Migrate (00030 onward): %v", err)
+	}
+	if got := scalar[[]string](t, pool, `SELECT array_agg(id ORDER BY id) FROM sessions`); !slices.Equal(got, want) {
+		t.Errorf("session ids = %q, want %q", got, want)
+	}
+	if got := scalar[int64](t, pool, `SELECT count(DISTINCT set_id) FROM sessions`); got != 3 {
+		t.Errorf("distinct set_ids = %d, want 3", got)
+	}
+}

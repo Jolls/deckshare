@@ -11,7 +11,7 @@ export const learnerState = path.join(authDir, 'learner.json');
 export const emailFile = (account: 'owner' | 'learner') => path.join(authDir, `${account}.email`);
 export const emailOf = (account: 'owner' | 'learner') => readFileSync(emailFile(account), 'utf8');
 
-const PASSWORD = 'correct-horse-battery-staple';
+export const PASSWORD = 'correct-horse-battery-staple';
 export const throwawayEmail = () => `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
 
 export async function signUp(page: Page, email: string) {
@@ -20,6 +20,14 @@ export async function signUp(page: Page, email: string) {
   await page.fill('#display_name', 'E2E Reviewer');
   await page.fill('#password', PASSWORD);
   await page.getByRole('button', { name: 'Sign up' }).click();
+  await expect(page).toHaveURL(/\/decks$/);
+}
+
+// Fills in the login form on the current page.
+export async function logIn(page: Page, email: string) {
+  await page.fill('#email', email);
+  await page.fill('#password', PASSWORD);
+  await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page).toHaveURL(/\/decks$/);
 }
 

@@ -40,7 +40,7 @@ Paste its reply back in underneath.</p>
 <textarea id="prompt" rows="14" readonly>{{.Prompt}}</textarea>
 <button type="button" id="copy-prompt">Copy prompt</button>
 <script src="/static/import_ai.js" defer></script>
-<form method="post" action="/import/ai">
+<form method="post" action="/import/ai?u={{.User.ID}}">
     <input type="hidden" name="deck_id" value="{{.Deck.ID}}">
     <input type="hidden" name="note_type_id" value="{{.NoteType.ID}}">
     <input type="hidden" name="depth" value="{{.Depth}}">
