@@ -486,11 +486,16 @@ the wire, and nothing about it waits on a request completing before the UI advan
    and where the card resurfaces later this session.
 3. Advance the UI immediately.
 4. Hand a `ReviewEvent` — `{id (client-generated UUIDv7), cardId, rating, reviewedAt,
-   durationMs}` — to the sender.
+   durationMs}` — to the sender, which holds the newest one back (below).
 5. Return. No `await` on the network anywhere in this path.
 
-**Sending.** Events go out as they are produced, batched only to be kind to mobile radios —
-never to build a durable offline log (§11 rules out offline study). Retry transient failures
+**Sending.** The newest grade is held unsent so **Undo** can drop it
+([#343](https://github.com/Jolls/deckshare/issues/343)); one step only, and nothing already
+handed to the sender can be undone, since `review_log` is append-only. The held grade is sent
+when another card is graded, the tab is hidden or the page is left, "Keep studying" is pressed,
+or its own card comes straight back because no others are left. Events are otherwise sent as they
+are produced, batched only to be kind to mobile radios, never to build a durable offline log
+(§11 rules out offline study). Retry transient failures
 with backoff; the endpoint is idempotent, so a retry after an ambiguous failure is always
 safe. Losing a handful of unsent events to a hard crash is acceptable; **storing a wrong one
 is not** — missing rows weaken an optimiser fit, wrong rows corrupt it (CLAUDE.md §2.5).
@@ -938,6 +943,7 @@ seemed tidier."
 | | Anki | DeckShare |
 |---|---|---|
 | Sync protocol | Yes | No, permanently (§2.9) |
+| Undo | Multi-step, and reaches answers already saved to the collection | One step, and only for a grade not yet sent: the browser holds the newest one back (§6, [#343](https://github.com/Jolls/deckshare/issues/343)). The server holds `review_log`, which is append-only training data (§2.5), so undoing a sent grade would need a compensating row and a replay; neither is built |
 | Night-mode card styling | The reviewer applies a `nightMode` class so note-type CSS can restyle cards for a dark UI | Cards follow the user's colour scheme (§8, #276): `SanitiseCSS` adds a `light-dark()` variant to each single-colour declaration that flips near-greys in dark mode, so note-type CSS authored for a white page stays legible without being rewritten. `.nightMode` rules are kept but never activate. Traces to the content/progress seam (§2.1): the CSS is another user's, so the server adapts it rather than trusting it to know our scheme. Chromatic colours, shorthands and inline `style=""` are left as authored |
 | Filtered / custom-study decks | Yes | Not built as a persistent deck. The importer reads `odid`/`odue` and files cards under their real home deck, so nothing is lost on the way in. A narrow slice now exists: "Keep studying" on `/decks/{id}/review`'s completion screen (#172) re-grants the deck's own preset allowance, one full round per click, for the rest of the page session only — never persisted, never a new deck, no order/priority override |
 | Add-ons | Plugin API | No plugin system (§11) |

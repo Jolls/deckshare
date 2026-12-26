@@ -28,6 +28,7 @@
     extraRounds: 0,
     roundRequested: false, // "Keep studying" pressed, waiting for grades to be delivered
     pending: [], // ReviewEvents not yet sent
+    held: null, // newest grade, unsent so Undo can drop it (#343): {ev, slot, repeat}
     inFlight: null, // ReviewEvents currently in an outstanding request, or null
     refillInFlight: false,
     revealStart: null,
@@ -52,9 +53,13 @@
     if (stage) stage.addEventListener('click', onStageClick);
     var studyMore = document.getElementById('study-more');
     if (studyMore) studyMore.addEventListener('click', onStudyMoreClick);
+    var undoButton = document.getElementById('review-undo');
+    if (undoButton) undoButton.addEventListener('click', undo);
     window.addEventListener('pagehide', flushOnUnload);
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'hidden') flush();
+      if (document.visibilityState !== 'hidden') return;
+      releaseHeld();
+      flush();
     });
   }
 
@@ -169,6 +174,9 @@
 
     state.current = idx;
     var card = state.queue[idx];
+    // No other card is left, so the held one came straight back: send it now, as its repeat needs
+    // the server's fresh intervals (#142).
+    if (state.held && state.held.ev.cardId === card.cardId) releaseHeld();
     state.revealStart = null;
     if (!stage) return;
     stage.hidden = false;
@@ -564,6 +572,13 @@
     }
     var tag = evt.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (evt.key.toLowerCase() === 'z' && !evt.shiftKey && !evt.altKey && !evt.repeat) {
+      if (state.held) {
+        evt.preventDefault();
+        undo();
+      }
+      return;
+    }
     if (state.current === null) return;
     var stage = document.getElementById('review-stage');
     if (!stage) return;
@@ -599,6 +614,7 @@
     if (!branch) return;
 
     var durationMs = state.revealStart ? Math.max(1, Date.now() - state.revealStart) : null;
+    releaseHeld();
     card.done = true;
 
     var ev = {
@@ -608,12 +624,43 @@
       reviewedAt: new Date().toISOString(),
       durationMs: durationMs,
     };
-    state.pending.push(ev);
+    state.held = { ev: ev, slot: card, repeat: maybeRequeue(card, branch, rating) };
+    updateUndoButton();
 
-    maybeRequeue(card, branch, rating);
-
-    scheduleFlush();
     showNext();
+  }
+
+  // -- Undo (#343) ---------------------------------------------------------
+
+  // Only an unsent grade can be undone: review_log is append-only (CLAUDE.md §2.5).
+  function releaseHeld() {
+    if (!state.held) return;
+    state.pending.push(state.held.ev);
+    state.held = null;
+    updateUndoButton();
+    scheduleFlush();
+  }
+
+  function undo() {
+    var held = state.held;
+    if (!held) return;
+    state.held = null;
+    if (held.repeat) state.queue.splice(state.queue.indexOf(held.repeat), 1);
+    held.slot.done = false;
+    var done = document.getElementById('review-done');
+    if (done) done.hidden = true;
+    stopDayWatch();
+    updateUndoButton();
+    showNext();
+  }
+
+  function updateUndoButton() {
+    var button = document.getElementById('review-undo');
+    if (!button) return;
+    // Some browsers drop key presses while a disabled button has focus, which would leave the
+    // reviewer deaf to Space after a click on Undo.
+    if (!state.held) button.blur();
+    button.disabled = !state.held;
   }
 
   // Cosmetic, never written anywhere (architecture.md §6): a card requeues in-session iff its
@@ -633,7 +680,7 @@
 
   function maybeRequeue(card, branch, rating) {
     var dueMs = Date.parse(branch.due);
-    if (!shouldRequeue(rating, branch.state, dueMs, Date.now())) return;
+    if (!shouldRequeue(rating, branch.state, dueMs, Date.now())) return null;
 
     var cardsDueBefore = 0;
     for (var i = 0; i < state.queue.length; i++) {
@@ -655,9 +702,11 @@
     // card.branches is the pre-grade preview -- the best value available at this instant.
     // onBatchSettled replaces it with the server's post-grade preview when this grade's POST
     // comes back, which is normally several cards before this slot is shown (#142).
-    state.queue.splice(insertAt, 0, {
+    var repeat = {
       cardId: card.cardId, deckId: card.deckId, el: card.el, branches: card.branches, done: false, repeat: true,
-    });
+    };
+    state.queue.splice(insertAt, 0, repeat);
+    return repeat;
   }
 
   // -- Unseen tracking + refill --------------------------------------------
@@ -725,6 +774,7 @@
   // card as left and offers it again, so an early fetch would oversize the progress bar (#331), or
   // return nothing but cards indexBatch drops and leave the page blank.
   function onStudyMoreClick() {
+    releaseHeld();
     state.roundRequested = true;
     flush();
     startRequestedRound();
@@ -796,25 +846,22 @@
   // batch of grades (architecture.md §6 accepts losing unsent events to a hard crash, but not to
   // an ordinary tab close/navigation that this can catch). navigator.sendBeacon is fire-and-forget
   // and guaranteed by the browser to complete after the page is gone; there is no response to
-  // react to, so it goes straight to takePending() instead of through flush().
+  // react to, so it sends state.pending itself instead of going through flush(). The held grade goes
+  // with it.
   function flushOnUnload() {
+    releaseHeld();
     if (state.pending.length === 0 || !navigator.sendBeacon) {
       flush();
       return;
     }
-    var events = takePending();
-    if (events.length === 0) return;
-    var blob = new Blob([JSON.stringify({ events: events })], { type: 'application/json' });
-    if (!navigator.sendBeacon(batchURL(), blob)) {
-      state.pending = events.concat(state.pending); // queuing failed; nothing more we can do here
-    }
+    var blob = new Blob([JSON.stringify({ events: state.pending })], { type: 'application/json' });
+    // A refused beacon leaves the events pending. state.inFlight is not touched: a page restored
+    // from the back/forward cache would otherwise never send again.
+    if (navigator.sendBeacon(batchURL(), blob)) state.pending = [];
   }
 
-  // Drains and returns state.pending, stashing the result in state.inFlight so a failure can put
-  // it back. flush() will not call this while a request is outstanding; flushOnUnload deliberately
-  // can -- a pagehide beacon has to go out even mid-flight -- and its overwrite of state.inFlight
-  // is harmless, because onBatchSettled puts back the array its own closure captured, not
-  // state.inFlight.
+  // Drains and returns state.pending, stashing the result in state.inFlight until the request
+  // settles; onBatchSettled puts the events back if it fails.
   function takePending() {
     if (state.pending.length === 0) return [];
     state.inFlight = state.pending;
@@ -885,13 +932,14 @@
   // intervals on its second appearance (#142). The grade response carries the four branches the
   // server recomputed from the state it actually stored; swap them into every slot still holding
   // that card, and repaint the labels if it is the one on screen. Cosmetic, exactly like the
-  // branches it replaces -- nothing here is ever sent back.
+  // branches it replaces -- nothing here is ever sent back. Done slots are updated too: Undo can
+  // bring one back (#343).
   function applyFreshPreview(cardId, preview) {
     var fresh = previewBranches(preview);
     if (!fresh) return;
     for (var i = 0; i < state.queue.length; i++) {
       var slot = state.queue[i];
-      if (slot.cardId !== cardId || slot.done) continue;
+      if (slot.cardId !== cardId) continue;
       slot.branches = fresh;
       if (i === state.current) updateIntervalLabels(slot);
     }

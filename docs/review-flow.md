@@ -79,6 +79,6 @@ server derives *what follows*.
 | | User does | UI (client) does | Server does |
 |---|---|---|---|
 | 6 | Presses a rating (Again / Hard / Good / Easy) | Looks up the precomputed branch for that rating — no FSRS in the browser — applies it to the in-memory queue, advances the UI immediately | idle — nothing sent yet |
-| 7 | (keeps grading) | Queues a `ReviewEvent`; sends are batched (kind to mobile radios) and retried with backoff | `POST /api/reviews/batch` — per event: authorise via `deck_access`, advisory lock on `(user, card)`, recompute with `go-fsrs.Repeat(before)` — same call the preview used — then store. Idempotent: a retried batch is a no-op |
+| 7 | (keeps grading) | Queues a `ReviewEvent`; the newest one is held back for Undo; sends are batched (kind to mobile radios) and retried with backoff | `POST /api/reviews/batch` — per event: authorise via `deck_access`, advisory lock on `(user, card)`, recompute with `go-fsrs.Repeat(before)` — same call the preview used — then store. Idempotent: a retried batch is a no-op |
 | 8 | — | Fewer than 10 unseen cards left → dispatches `refill-needed` | `GET /api/reviews/next` — keyset-paged fragment, excludes cards already reviewed this study day |
 | 9 | — | Appends the new hidden cards to the DOM, or shows "session complete" | Sets `exhausted: true` once no due cards remain — an explicit terminal signal, not a poll loop |

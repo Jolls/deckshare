@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { addBasicNote, createDeck, ownerState, signUp, studyWith, throwawayEmail } from './helpers';
+import { addBasicNote, createDeck, hidePage, ownerState, signUp, studyWith, throwawayEmail } from './helpers';
 
 // Drives a real browser through signup -> deck -> note -> review, the path CLAUDE.md §10
 // priority 6 and issue #100 want covered: nothing else in the repo exercises web/static/review.js
@@ -15,6 +15,7 @@ async function createDeckWithDueCard(page: Page, deckName: string) {
 
 test('keyboard grading POSTs the batch within the flush debounce window', async ({ page }) => {
   await createDeckWithDueCard(page, `E2E Deck ${Date.now()}`);
+  await addBasicNote(page, 'Second question', 'Answer');
 
   await page.getByRole('button', { name: 'Study' }).click();
   await expect(page).toHaveURL(/\/review$/);
@@ -30,6 +31,8 @@ test('keyboard grading POSTs the batch within the flush debounce window', async 
     { timeout: 3000 }, // FLUSH_DEBOUNCE_MS (review.js) is 2000ms
   );
   await page.keyboard.press('Digit3'); // grade: Good
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Digit3'); // releases the first grade, held for Undo (#343)
 
   const response = await batchResponse;
   expect(response.status()).toBe(200);
@@ -227,6 +230,7 @@ test('typed answer is compared on reveal and never sent', async ({ page }) => {
   await next();
 
   await expect(page.getByText('No more cards due')).toBeVisible();
+  await hidePage(page); // the last grade is held for Undo until then (#343)
   await expect.poll(() => sentEvents.length).toBe(5);
   for (const ev of sentEvents) {
     expect(Object.keys(ev).sort()).toEqual(['cardId', 'durationMs', 'id', 'rating', 'reviewedAt']);
