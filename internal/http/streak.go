@@ -148,25 +148,25 @@ func appliedIDs(results []review.Result) []pgtype.UUID {
 }
 
 // recordStudyGoals records the star points earned by a just-committed grade batch, given its applied
-// events, or by setting a card in deckID aside (#336). It runs after the grade transaction, never
+// events (#336). It runs after the grade transaction, never
 // inside it, for two reasons: a failure here must not roll a grade back (CLAUDE.md §2.5), and of two
 // concurrent batches the later one to commit has to see the other's grades or neither would find the
 // deck finished. A failure is logged and dropped. The request's cancellation is ignored: leaving the
 // page right after the last card aborts the request that finished the deck.
-func recordStudyGoals(ctx context.Context, store db.DBTX, userID pgtype.UUID, now time.Time, eventIDs []pgtype.UUID, deckID pgtype.UUID) {
-	if len(eventIDs) == 0 && !deckID.Valid {
+func recordStudyGoals(ctx context.Context, store db.DBTX, userID pgtype.UUID, now time.Time, eventIDs []pgtype.UUID) {
+	if len(eventIDs) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), studyGoalsTimeout)
 	defer cancel()
-	if err := checkStudyGoals(ctx, store, userID, now, eventIDs, deckID); err != nil {
+	if err := checkStudyGoals(ctx, store, userID, now, eventIDs); err != nil {
 		slog.Error("record study goals failed", "user_id", userID.String(), "error", err)
 	}
 }
 
 // checkStudyGoals evaluates points 3-5 for the current study day and stores any newly earned.
-// eventIDs and deckID are what triggered the check; see ListDecksGradedToday.
-func checkStudyGoals(ctx context.Context, store db.DBTX, userID pgtype.UUID, now time.Time, eventIDs []pgtype.UUID, deckID pgtype.UUID) error {
+// eventIDs are what triggered the check; see ListDecksGradedToday.
+func checkStudyGoals(ctx context.Context, store db.DBTX, userID pgtype.UUID, now time.Time, eventIDs []pgtype.UUID) error {
 	q := db.New(store)
 	window, err := studyDayWindow(ctx, q, userID, now)
 	if err != nil {
@@ -181,7 +181,7 @@ func checkStudyGoals(ctx context.Context, store db.DBTX, userID pgtype.UUID, now
 		return nil
 	}
 	graded, err := q.ListDecksGradedToday(ctx, db.ListDecksGradedTodayParams{
-		UserID: userID, EventIds: eventIDs, DeckID: deckID,
+		UserID: userID, EventIds: eventIDs,
 		StudyDayStart: pgtype.Timestamptz{Time: window.Start, Valid: true},
 		StudyDayEnd:   pgtype.Timestamptz{Time: window.End, Valid: true},
 	})

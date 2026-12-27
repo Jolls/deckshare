@@ -362,9 +362,9 @@ func TestStatsTemplateRenders(t *testing.T) {
 		"Decks": []statsRow{
 			{Name: "Spanish 101", RecallDisplay: "82%", PassRateDisplay: "90%", Reviews: 12, Due: 3},
 		},
-		"CardsOverall": statsCardsRow{New: 101, Learning: 102, Review: 103, Relearning: 104, Suspended: 105},
+		"CardsOverall": statsCardsRow{New: 101, Learning: 102, Review: 103, Relearning: 104},
 		"Cards": []statsCardsRow{
-			{Name: "Cards Deck", New: 201, Learning: 202, Review: 203, Relearning: 204, Suspended: 205},
+			{Name: "Cards Deck", New: 201, Learning: 202, Review: 203, Relearning: 204},
 		},
 		"ForecastChart": template.HTML(`<svg><rect class="bar overdue"></rect></svg>`),
 		"ReviewsChart":  template.HTML(`<svg><rect class="bar"></rect></svg>`),
@@ -380,8 +380,8 @@ func TestStatsTemplateRenders(t *testing.T) {
 			t.Errorf("rendered body missing %q:\n%s", want, body)
 		}
 	}
-	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "101", "102", "103", "104", "105")
-	wantCells(t, statsCells(t, body, "Cards Deck"), "Cards Deck", "201", "202", "203", "204", "205")
+	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "101", "102", "103", "104")
+	wantCells(t, statsCells(t, body, "Cards Deck"), "Cards Deck", "201", "202", "203", "204")
 }
 
 // The chart's day buckets follow the caller's own study day (timezone + day_start_hour), computed
@@ -450,22 +450,21 @@ func TestStatsCharts_NoFixedColours(t *testing.T) {
 	}
 }
 
-// seedCardState writes a user_card_state row in any state, for the #228 tests. buriedUntil "" is
-// NULL.
-func (e *statsEnv) seedCardState(uid, cardID string, state int, due time.Time, suspended bool, buriedUntil string) {
+// seedCardState writes a user_card_state row in any state, for the #228 tests.
+func (e *statsEnv) seedCardState(uid, cardID string, state int, due time.Time) {
 	e.t.Helper()
 	if _, err := e.tx.Exec(e.ctx, `INSERT INTO user_card_state
-		(user_id, card_id, due, stability, difficulty, state, reps, last_review, suspended, buried_until)
-		VALUES ($1, $2, $3, 10, 5, $4, 1, $5, $6, NULLIF($7, '')::date)`,
-		uid, cardID, due, state, e.now.Add(-72*time.Hour), suspended, buriedUntil); err != nil {
+		(user_id, card_id, due, stability, difficulty, state, reps, last_review)
+		VALUES ($1, $2, $3, 10, 5, $4, 1, $5)`,
+		uid, cardID, due, state, e.now.Add(-72*time.Hour)); err != nil {
 		e.t.Fatalf("seed user_card_state: %v", err)
 	}
 }
 
-// Every card lands in exactly one column, so a deck's five counts add up to its card total (#228).
+// Every card lands in exactly one column, so a deck's four counts add up to its card total (#228).
 func TestStatsRoute_CardBreakdown(t *testing.T) {
 	e := newStatsEnv(t)
-	mixedID, mixed := e.deck("MixedDeck", 9)
+	mixedID, mixed := e.deck("MixedDeck", 6)
 	plainID, plain := e.deck("PlainDeck", 3)
 	emptyID, _ := e.deck("NoCardsDeck", 0)
 	cookie, uid := e.user()
@@ -474,21 +473,18 @@ func TestStatsRoute_CardBreakdown(t *testing.T) {
 	}
 
 	// mixed[0] has no row at all.
-	e.seedCardState(uid, mixed[1], 0, e.now, false, "")           // flagged or unsuspended, never answered: New
-	e.seedCardState(uid, mixed[2], 1, e.now, false, "")           // Learning
-	e.seedCardState(uid, mixed[3], 2, e.now, false, "")           // Review
-	e.seedCardState(uid, mixed[4], 2, e.now, false, "2026-06-16") // buried: still Review
-	e.seedCardState(uid, mixed[5], 2, e.now, false, "")           // Review
-	e.seedCardState(uid, mixed[6], 3, e.now, false, "")           // Relearning
-	e.seedCardState(uid, mixed[7], 2, e.now, true, "")            // Suspended, not Review
-	e.seedCardState(uid, mixed[8], 0, e.now, true, "")            // Suspended, not New
-	e.seedCardState(uid, plain[0], 1, e.now, false, "")
+	e.seedCardState(uid, mixed[1], 0, e.now) // imported with a flag, never answered: New
+	e.seedCardState(uid, mixed[2], 1, e.now) // Learning
+	e.seedCardState(uid, mixed[3], 2, e.now) // Review
+	e.seedCardState(uid, mixed[4], 2, e.now) // Review
+	e.seedCardState(uid, mixed[5], 3, e.now) // Relearning
+	e.seedCardState(uid, plain[0], 1, e.now)
 
 	body := e.stats(cookie)
-	wantCells(t, statsCells(t, body, "cards-"+mixedID), "MixedDeck", "2", "1", "3", "1", "2")
-	wantCells(t, statsCells(t, body, "cards-"+plainID), "PlainDeck", "2", "1", "0", "0", "0")
-	wantCells(t, statsCells(t, body, "cards-"+emptyID), "NoCardsDeck", "0", "0", "0", "0", "0")
-	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "4", "2", "3", "1", "2")
+	wantCells(t, statsCells(t, body, "cards-"+mixedID), "MixedDeck", "2", "1", "2", "1")
+	wantCells(t, statsCells(t, body, "cards-"+plainID), "PlainDeck", "2", "1", "0", "0")
+	wantCells(t, statsCells(t, body, "cards-"+emptyID), "NoCardsDeck", "0", "0", "0", "0")
+	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "4", "2", "2", "1")
 }
 
 // The access-control rows (§10.5) for the Cards table: own state only, can_study decks only.
@@ -501,13 +497,13 @@ func TestStatsRoute_CardBreakdownScope(t *testing.T) {
 	e.grant(sharedID, uid, true)
 	e.grant(sharedID, otherID, true)
 	e.grant(viewOnlyID, uid, false)
-	e.seedCardState(uid, shared[0], 1, e.now, false, "")
-	e.seedCardState(otherID, shared[0], 2, e.now, false, "")
-	e.seedCardState(otherID, shared[1], 2, e.now, true, "")
+	e.seedCardState(uid, shared[0], 1, e.now)
+	e.seedCardState(otherID, shared[0], 2, e.now)
+	e.seedCardState(otherID, shared[1], 2, e.now)
 
 	body := e.stats(cookie)
-	wantCells(t, statsCells(t, body, "cards-"+sharedID), "SharedDeck", "1", "1", "0", "0", "0")
-	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "1", "1", "0", "0", "0")
+	wantCells(t, statsCells(t, body, "cards-"+sharedID), "SharedDeck", "1", "1", "0", "0")
+	wantCells(t, statsCells(t, body, "cards-overall"), "All decks", "1", "1", "0", "0")
 	if strings.Contains(body, "cards-"+viewOnlyID) {
 		t.Error("a view-only deck has a Cards row")
 	}
@@ -547,34 +543,27 @@ func TestListStatsDueForecastForUser_DayOffsets(t *testing.T) {
 	dayStart := time.Date(2026, 6, 15, 4, 0, 0, 0, time.UTC)
 	const excluded = -99
 	tests := []struct {
-		name        string
-		state       int
-		due         time.Time
-		suspended   bool
-		buriedUntil string
-		want        int32
+		name  string
+		state int
+		due   time.Time
+		want  int32
 	}{
-		{"long overdue", 2, dayStart.AddDate(0, 0, -40), false, "", -1},
-		{"due just before today", 2, dayStart.Add(-time.Minute), false, "", -1},
-		{"due earlier today", 2, dayStart, false, "", 0},
-		{"due later today", 2, dayStart.Add(23 * time.Hour), false, "", 0},
-		{"learning, due today", 1, e.now.Add(10 * time.Minute), false, "", 0},
-		{"relearning, due tomorrow", 3, dayStart.Add(24 * time.Hour), false, "", 1},
-		{"last day of the window", 2, dayStart.AddDate(0, 0, 30).Add(-time.Minute), false, "", 29},
-		{"past the window", 2, dayStart.AddDate(0, 0, 30), false, "", excluded},
-		{"never answered but has a row", 0, dayStart.AddDate(0, 0, -3), false, "", excluded},
-		{"suspended", 2, e.now, true, "", excluded},
-		{"overdue, buried until tomorrow", 2, dayStart.AddDate(0, 0, -3), false, "2026-06-16", 1},
-		{"due after the bury ends", 2, dayStart.AddDate(0, 0, 5), false, "2026-06-16", 5},
-		{"overdue, bury ended today", 2, dayStart.AddDate(0, 0, -3), false, "2026-06-15", -1},
-		{"overdue, bury ended last week", 2, dayStart.AddDate(0, 0, -3), false, "2026-06-08", -1},
+		{"long overdue", 2, dayStart.AddDate(0, 0, -40), -1},
+		{"due just before today", 2, dayStart.Add(-time.Minute), -1},
+		{"due earlier today", 2, dayStart, 0},
+		{"due later today", 2, dayStart.Add(23 * time.Hour), 0},
+		{"learning, due today", 1, e.now.Add(10 * time.Minute), 0},
+		{"relearning, due tomorrow", 3, dayStart.Add(24 * time.Hour), 1},
+		{"last day of the window", 2, dayStart.AddDate(0, 0, 30).Add(-time.Minute), 29},
+		{"past the window", 2, dayStart.AddDate(0, 0, 30), excluded},
+		{"never answered but has a row", 0, dayStart.AddDate(0, 0, -3), excluded},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, err := e.tx.Exec(e.ctx, `DELETE FROM user_card_state WHERE user_id = $1`, uid); err != nil {
 				t.Fatalf("clear previous case: %v", err)
 			}
-			e.seedCardState(uid, cards[0], tt.state, tt.due, tt.suspended, tt.buriedUntil)
+			e.seedCardState(uid, cards[0], tt.state, tt.due)
 			got := e.forecast(uid)
 			if tt.want == excluded {
 				if len(got) != 0 {
@@ -602,9 +591,9 @@ func TestListStatsDueForecastForUser_Scope(t *testing.T) {
 	e.grant(viewOnlyID, uid, false)
 	e.grant(aID, otherID, true)
 	for _, card := range []string{a[0], b[0], viewOnly[0]} {
-		e.seedCardState(uid, card, 2, e.now, false, "")
+		e.seedCardState(uid, card, 2, e.now)
 	}
-	e.seedCardState(otherID, a[1], 2, e.now, false, "")
+	e.seedCardState(otherID, a[1], 2, e.now)
 
 	if got := e.forecast(uid); len(got) != 1 || got[0] != 2 {
 		t.Errorf("forecast = %v, want 2 cards today (decks A and B only)", got)
@@ -618,9 +607,9 @@ func TestListStatsDueForecastForUser_AnsweredToday(t *testing.T) {
 	deckID, cards := e.deck("ForecastAnsweredDeck", 3)
 	_, uid := e.user()
 	e.grant(deckID, uid, true)
-	e.seedCardState(uid, cards[0], 1, e.now.Add(10*time.Minute), false, "") // learning step: tomorrow
-	e.seedCardState(uid, cards[1], 3, e.now.Add(-time.Minute), false, "")   // relearning step, passed: tomorrow
-	e.seedCardState(uid, cards[2], 2, e.now.AddDate(0, 0, 4), false, "")    // graduated: its own due day
+	e.seedCardState(uid, cards[0], 1, e.now.Add(10*time.Minute)) // learning step: tomorrow
+	e.seedCardState(uid, cards[1], 3, e.now.Add(-time.Minute))   // relearning step, passed: tomorrow
+	e.seedCardState(uid, cards[2], 2, e.now.AddDate(0, 0, 4))    // graduated: its own due day
 	if _, err := e.tx.Exec(e.ctx, `UPDATE user_card_state SET last_review = $2 WHERE user_id = $1`, uid, e.now.Add(-5*time.Minute)); err != nil {
 		t.Fatalf("set last_review: %v", err)
 	}
@@ -655,29 +644,9 @@ func TestListStatsDueForecastForUser_OwnStudyDay(t *testing.T) {
 		_, uid := e.user()
 		e.grant(deckID, uid, true)
 		setUserTimezone(t, e.ctx, e.tx, uid, timezone, 4)
-		e.seedCardState(uid, cards[0], 2, due, false, "")
+		e.seedCardState(uid, cards[0], 2, due)
 		if got := e.forecast(uid); len(got) != 1 || got[want] != 1 {
 			t.Errorf("%s: forecast = %v, want one card at offset %d", timezone, got, want)
-		}
-
-		// Buried the way POST /decks/{id}/cards/state does it: back tomorrow in every timezone,
-		// though the stored date is not the learner's local one.
-		q := db.New(e.tx)
-		until, err := studyTomorrow(e.ctx, q, pgUUID(t, uid), e.now)
-		if err != nil {
-			t.Fatalf("studyTomorrow: %v", err)
-		}
-		if _, err := e.tx.Exec(e.ctx, `UPDATE user_card_state SET due = $2 WHERE user_id = $1`, uid, e.now); err != nil {
-			t.Fatalf("set due: %v", err)
-		}
-		if _, err := q.UpsertUserCardStateSettings(e.ctx, db.UpsertUserCardStateSettingsParams{
-			UserID: pgUUID(t, uid), CardID: pgUUID(t, cards[0]),
-			BuriedUntil: pgtype.Timestamptz{Time: until, Valid: true},
-		}); err != nil {
-			t.Fatalf("bury: %v", err)
-		}
-		if got := e.forecast(uid); len(got) != 1 || got[1] != 1 {
-			t.Errorf("%s: forecast after bury = %v, want one card at offset 1", timezone, got)
 		}
 	}
 }
@@ -687,10 +656,10 @@ func TestStatsRoute_ForecastChart(t *testing.T) {
 	deckID, cards := e.deck("ForecastChartDeck", 4)
 	cookie, uid := e.user()
 	e.grant(deckID, uid, true)
-	e.seedCardState(uid, cards[0], 2, e.now.AddDate(0, 0, -10), false, "")
-	e.seedCardState(uid, cards[1], 2, e.now.AddDate(0, 0, -2), false, "")
-	e.seedCardState(uid, cards[2], 2, e.now, false, "")
-	e.seedCardState(uid, cards[3], 2, e.now.AddDate(0, 0, 29), false, "")
+	e.seedCardState(uid, cards[0], 2, e.now.AddDate(0, 0, -10))
+	e.seedCardState(uid, cards[1], 2, e.now.AddDate(0, 0, -2))
+	e.seedCardState(uid, cards[2], 2, e.now)
+	e.seedCardState(uid, cards[3], 2, e.now.AddDate(0, 0, 29))
 
 	svgs := statsSvgRe.FindAllString(e.stats(cookie), -1)
 	if len(svgs) != 3 {

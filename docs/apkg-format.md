@@ -8,7 +8,7 @@ Extracted from [architecture.md](architecture.md) §7. Read this before touching
 > unverified claim as a map of what to look for, not a contract. Verify each against a real
 > export before relying on it, and correct this file in place when you do.
 >
-> **Verification status as of 2026-08-15.** Two real exports have been inspected:
+> **Verification status as of 2026-12-26.** Real exports from three sources have been inspected:
 >
 > 1. A widely distributed community geography deck, v53, exported ~2025-04, 319 notes / 978
 >    cards / 546 media files. **Schema 11 in a legacy container.**
@@ -19,15 +19,15 @@ Extracted from [architecture.md](architecture.md) §7. Read this before touching
 >    zstd container** (`meta` version 3 — the first version-3 `meta` this doc has seen; the
 >    geography deck's was version 2). This is what closes most of the schema-18 ❓s below.
 >
+> 3. One self-made collection exported four ways by Anki 26.11 ([#346](https://github.com/Jolls/deckshare/issues/346)),
+>    committed as `tests/fixtures/apkg/fixture-*`: schema 11 and 18 `.apkg`, schema 18 without
+>    scheduling, and a `.colpkg`. Settles the rest of the schema-18 ❓s; see
+>    [What the Anki 26.11 exports confirmed](#what-the-anki-2611-exports-confirmed).
+>
 > Claims are tagged:
 >
-> - ✅ **verified** against one of the two exports above
-> - ❓ **unverified** — still memory only, or (for a few schema-18 properties no note/field/deck
->   in export 2 happens to exercise — RTL/sticky field flags, browser-format template overrides,
->   a deck description, a filtered deck, non-ASCII filenames in the modern container) still open
->   even after export 2. `internal/apkg/ankischema.go` does not decode these; they default to
->   their zero value rather than risk a guessed field number silently mis-decoding a real
->   collection.
+> - ✅ **verified** against one of the exports above
+> - ❓ **unverified** — still memory only
 
 **No Anki-derived code.** File formats are not copyrightable, so the reader/writer is ours.
 Copying `ankitects/anki` source (AGPLv3) would make the licence question permanent and
@@ -126,13 +126,9 @@ schema-18 export to check against).**
   `ankischema.go`; most are now ✅ verified against real bytes (kind, css, qfmt, afmt, font,
   size, the media entry fields, and the deck-kind "Normal variant" wrapper) — two of the
   original guesses (font, size) turned out **wrong** (real field numbers 3/4, guessed 1/2) and
-  are corrected in `ankischema.go`. RTL/sticky field flags, browser-format template overrides
-  (`bqfmt`/`bafmt`), a deck's description, and a filtered deck's own `kind` variant are still ❓
-  — no field/template/deck in the real export sets a non-default value for any of them, and
-  `read.go` deliberately does not decode them (they default to their zero value) rather than
-  guess a field number that could silently mis-decode a real collection. A filtered deck is
-  still detected correctly without knowing its `kind` variant's field number, though: `kind` is
-  a oneof, so "the confirmed Normal-variant field (1) is absent" reliably means filtered.
+  are corrected in `ankischema.go`. The RTL/sticky field flags, browser-format templates
+  (`bqfmt`/`bafmt`) and deck description followed in #346. `kind` is a oneof, so a deck without the
+  Normal variant (1) is a filtered one.
 - ✅ **`fields`/`templates` rows can outlive their `notetypes` row.** The schema-18 export has
   `fields`/`templates` rows for 7 distinct `ntid` values but only 1 row in `notetypes` — Anki
   left behind the child rows of its other built-in note types (Cloze, Image Occlusion, etc.)
@@ -191,8 +187,9 @@ looking but wrong output if missed:
   > **2013-03-02T00:00:00Z, exactly midnight UTC** and exactly divisible by 86400. It may be
   > 04:00 local for a UTC+4 author, or Anki may normalise `crt` on export; neither can be told
   > from one file. Treat `crt` as an **opaque anchor**: use it verbatim, add nothing to it, and
-  > do not assume it encodes any particular local hour. ❓ what it means; ✅ that using it
-  > verbatim is what the format wants.
+  > do not assume it encodes any particular local hour. ✅ Using it verbatim is what the format
+  > wants. (A collection made by Anki 26.11 had 04:00 local time, its day rollover (#346), so files
+  > differ.)
 
   | `queue` | `due` means | Example (`crt` = 2024-01-01T04:00Z) |
   |---|---|---|
@@ -230,7 +227,7 @@ looking but wrong output if missed:
 - FSRS state on modern exports lives in `cards.data` as JSON (stability, difficulty, desired
   retention). Cards without it were never scheduled by FSRS.
 - `queue` encodes suspension and burial as negatives (suspended, sched-buried, user-buried);
-  these are separate concerns from `type`.
+  these are separate concerns from `type`. DeckShare has neither, so these cards import active (#223).
 - `notes.csum` is a truncated SHA-1 of the first field, used for duplicate detection.
 - Note fields are joined by `\x1f` (unit separator), not a printable delimiter.
 
@@ -306,11 +303,10 @@ with the multiuser seam cut through it: their `cards` row becomes our `user_card
 
 > [!warning]
 > **Whether a given export carries `revlog` is a separate question from whether Anki stores
-> it.** A `.colpkg` collection backup includes it; a `.apkg` deck export includes scheduling
-> only when the user ticks the option, and the one real export inspected so far had **0 revlog
-> rows** (see below). So the importer must treat an absent or empty `revlog` as the normal
-> case and fall back to seeding from `cards.data`, not as a malformed package. Exactly which
-> export options produce which tables is unverified — confirm it against fixtures.
+> it.** A `.colpkg` collection backup includes it; a `.apkg` deck export includes it only when the
+> user ticks the scheduling option ✅ (#346), and shared decks have **0 revlog rows** (see below). So
+> the importer must treat an absent or empty `revlog` as the normal case and fall back to seeding
+> from `cards.data`, not as a malformed package.
 
 ---
 
@@ -466,7 +462,7 @@ Confirmed by reading it end to end and hand-decoding the raw protobuf bytes agai
   as originally guessed (a string field is always wire-type 2, and wire type is fixed by the
   field's declared type, not by which deck happens to set it). The Default deck's `common` is
   `08 01 10 01` (two varint fields, both 1 — plausibly UI-collapse flags); the other two decks'
-  `common` is empty. `desc`'s real field number is still ❓ — no deck in this export sets one.
+  `common` is empty. The description is inside `kind`; see the next section.
 - The `media` protobuf list: field 1 = repeated entry, and within each entry field 1 = filename,
   confirmed against all 14 real `clip_image*.png` names. Each entry also carries field 2 = file
   size and field 3 = a 20-byte SHA-1 digest, neither of which `internal/apkg` reads (size and
@@ -481,10 +477,32 @@ Confirmed by reading it end to end and hand-decoding the raw protobuf bytes agai
   `SELECT count(*)` fails too. `sqlite.RegisterCollationUtf8` resolves it.
 - Reading the same file twice produces an identical IR.
 
-Still ❓ even after this export: RTL/sticky field flags, browser-format template overrides
-(`bqfmt`/`bafmt`), a deck description, a filtered deck's own `kind` variant, non-ASCII media
-filenames in the modern container, and `revlog`/FSRS state in the modern container (0 rows here)
-— no field/template/deck/note in this collection exercises any of them.
+---
+
+## What the Anki 26.11 exports confirmed
+
+Made 2026-12-26 for [#346](https://github.com/Jolls/deckshare/issues/346) with Anki's official Python
+package, from one self-made collection (7 notes, 14 cards, 11 `revlog` rows, 3 media files). Each
+setting below was given to one field, template or deck only, so its number could be read off the bytes.
+
+- `fields.config`: field 1 = `sticky`, field 2 = `rtl`, both varints, absent when off.
+- `templates.config`: field 3 = `bqfmt`, field 4 = `bafmt`.
+- `notetypes.config` field 2 = `sortf`, as guessed; absent when 0.
+- `decks.kind` field 1 (normal deck) holds `{1: deck_config id, 4: description}`. A filtered deck is
+  field 2 instead: `{1: reschedule, 2: search term…}`. The description is **not** in `decks.common`,
+  which holds UI flags and today's study counts.
+- **Exporting without scheduling turns a filtered deck into a normal one**, with its cards still in it:
+  `did` is that deck and `odid` is 0, so the home deck is lost. We import what the file says.
+- Without scheduling, every card is new and unflagged, `revlog` is empty, and `cards.data` may keep
+  `dr`, `decay` and `lrt` but no `s` or `d`.
+- With scheduling, `.apkg` and `.colpkg` both carry `revlog`, suspension, burial, flags and
+  `cards.data` with `s`, `d`, `dr`, `pos`, `decay` and `lrt` (the last review, epoch seconds).
+- "Set due date" writes a `revlog` row with `ease` 0 and `type` 4. We drop it.
+- **Our replay agrees with Anki.** The stability and difficulty we compute from the imported `revlog`
+  match `s` and `d` to 3 decimals on all six reviewed cards (`TestImport_ReplayMatchesAnki`).
+- Accented and Japanese filenames are plain UTF-8 in both the JSON and the protobuf media index.
+- Every package also holds the `collection.anki2` placeholder; a `.colpkg` also holds Anki's unused
+  stock note types.
 
 ---
 

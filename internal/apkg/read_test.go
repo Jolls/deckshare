@@ -35,8 +35,8 @@ func TestRead_Schema11_MatchesSpec(t *testing.T) {
 // TestRead_Schema18_MatchesSpec exercises the same synthetic collection as
 // TestRead_Schema11_MatchesSpec, written as a schema-18 package instead. Confirms the wire-format
 // plumbing (protobuf decode, unicase collation registration, deck-kind oneof handling) is
-// correct; it does not and cannot assert real-world field-number correctness on its own -- #61's
-// real fixture (tests/fixtures/apkg/mathematics-schema18.apkg) is what verified those.
+// correct; it does not and cannot assert real-world field-number correctness on its own -- the real
+// fixtures do that (TestRead_RealSchema18Fixture, TestRead_RealFixtures).
 func TestRead_Schema18_MatchesSpec(t *testing.T) {
 	spec := defaultSynthSpec(t)
 	pkg := buildSchema18Package(t, spec)

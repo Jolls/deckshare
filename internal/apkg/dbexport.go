@@ -194,7 +194,7 @@ func exportDecks(ctx context.Context, tx db.DBTX, deckRows []db.Deck, callerID p
 		}
 
 		state, hasState := stateByCard[c.ID]
-		sched := deriveCardScheduling(state, hasState, now, cardPosition)
+		sched := deriveCardScheduling(state, hasState, cardPosition)
 		if sched.Type == ankiTypeReview && sched.Due.Kind == DueAt {
 			reviewDueAts = append(reviewDueAts, sched.Due.At)
 		}
@@ -204,9 +204,7 @@ func exportDecks(ctx context.Context, tx db.DBTX, deckRows []db.Deck, callerID p
 			Ordinal: c.Ordinal, Type: sched.Type, Queue: sched.Queue, Due: sched.Due,
 			IntervalSeconds: sched.IntervalSeconds, Factor: ankiDefaultFactor,
 			Reps: sched.Reps, Lapses: sched.Lapses, Flag: sched.Flag,
-			Suspended: sched.Queue == ankiQueueSuspended,
-			Buried:    sched.Queue == ankiQueueSchedBuried || sched.Queue == ankiQueueUserBuried,
-			FSRS:      sched.FSRS,
+			FSRS: sched.FSRS,
 		})
 	}
 	crt := deriveCrt(reviewDueAts, now)
@@ -359,44 +357,36 @@ type cardScheduling struct {
 }
 
 // deriveCardScheduling reconstructs the Anki type/queue/due triple a card would need to write.
-// DeckShare keeps no separate "queue" column -- FSRS state, suspended, and buried_until stand in for
-// it, which loses Anki's five-way queue split (short-term learning vs. day-learning vs. preview
-// all collapse to one epoch-seconds "learning" queue on export). That is the same "lossy in this
+// DeckShare keeps no separate "queue" column -- FSRS state stands in for it, which loses Anki's
+// five-way queue split (short-term learning vs. day-learning vs. preview all collapse to one
+// epoch-seconds "learning" queue on export). That is the same "lossy in this
 // direction by definition" apkg-format.md's Export section already documents for user_card_state
 // generally, not a new gap.
 //
 // A card with no row at all is the common case dbwrite.go's seedCardStates leaves behind: new,
-// unsuspended, unflagged, never reviewed.
+// unflagged, never reviewed.
 //
 // position is the new-card queue position to write into a never-seen card's Due: the caller
 // resolves it to cards.import_due_position when the card carries one (#82), else an export-order
 // counter.
-func deriveCardScheduling(state db.UserCardState, hasState bool, now time.Time, position int32) cardScheduling {
+func deriveCardScheduling(state db.UserCardState, hasState bool, position int32) cardScheduling {
 	if !hasState {
 		return cardScheduling{Queue: ankiQueueNew, Type: ankiTypeNew, Due: IrDue{Kind: DuePosition, Position: position}}
 	}
 
 	typ := int32(state.State) // go-fsrs's State enum and Anki's cards.type agree: 0 new, 1
 	// learning, 2 review, 3 relearning (dbwrite.go's seedCardStates relies on the same identity).
-	buried := state.BuriedUntil.Valid && state.BuriedUntil.Time.After(now)
 
+	due := IrDue{Kind: DueAt, At: state.Due.Time.UTC()}
 	var queue int32
-	switch {
-	case state.Suspended:
-		queue = ankiQueueSuspended
-	case buried:
-		queue = ankiQueueUserBuried
-	case typ == ankiTypeNew:
+	switch typ {
+	case ankiTypeNew:
 		queue = ankiQueueNew
-	case typ == ankiTypeReview:
+		due = IrDue{Kind: DuePosition, Position: position}
+	case ankiTypeReview:
 		queue = ankiQueueReview
 	default: // learning (1) or relearning (3)
 		queue = ankiQueueLearning
-	}
-
-	due := IrDue{Kind: DueAt, At: state.Due.Time.UTC()}
-	if typ == ankiTypeNew {
-		due = IrDue{Kind: DuePosition, Position: position}
 	}
 
 	return cardScheduling{

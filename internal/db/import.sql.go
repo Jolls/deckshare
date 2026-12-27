@@ -322,6 +322,7 @@ func (q *Queries) InsertImportedReviewLog(ctx context.Context, arg InsertImporte
 }
 
 const listReviewsForImport = `-- name: ListReviewsForImport :many
+
 SELECT card_id, rating, reviewed_at, anki_id
 FROM review_log
 WHERE user_id = $1 AND card_id = ANY($2::uuid[])
@@ -340,6 +341,7 @@ type ListReviewsForImportRow struct {
 	AnkiID     pgtype.Int8
 }
 
+// xmax is 0 on a row this statement inserted
 // What the user has already logged on the cards an import has reviews for. A review made in DeckShare has
 // no anki_id, so InsertImportedReviewLog's dedup key would let the user's own export log it again.
 func (q *Queries) ListReviewsForImport(ctx context.Context, arg ListReviewsForImportParams) ([]ListReviewsForImportRow, error) {
@@ -385,11 +387,11 @@ func (q *Queries) LockImport(ctx context.Context, ownerID pgtype.UUID) error {
 const seedImportedUserCardState = `-- name: SeedImportedUserCardState :execrows
 INSERT INTO user_card_state (user_id, card_id, due, stability, difficulty, state, reps, lapses,
                              elapsed_days, scheduled_days, learning_steps, last_review,
-                             suspended, flag)
+                             flag)
 VALUES ($1, $2, $3, $4,
         $5, $6, $7, $8,
         $9, $10, $11,
-        $12, $13, $14)
+        $12, $13)
 ON CONFLICT (user_id, card_id) DO NOTHING
 `
 
@@ -406,7 +408,6 @@ type SeedImportedUserCardStateParams struct {
 	ScheduledDays int32
 	LearningSteps int16
 	LastReview    pgtype.Timestamptz
-	Suspended     bool
 	Flag          int16
 }
 
@@ -427,7 +428,6 @@ func (q *Queries) SeedImportedUserCardState(ctx context.Context, arg SeedImporte
 		arg.ScheduledDays,
 		arg.LearningSteps,
 		arg.LastReview,
-		arg.Suspended,
 		arg.Flag,
 	)
 	if err != nil {
@@ -506,7 +506,7 @@ VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (note_id, ordinal) DO UPDATE
 SET deck_id = EXCLUDED.deck_id, template_id = EXCLUDED.template_id, anki_id = EXCLUDED.anki_id,
     import_due_position = EXCLUDED.import_due_position
-RETURNING id, note_id, template_id, ordinal, deck_id, anki_id, import_due_position
+RETURNING id, (xmax = 0)::boolean AS created
 `
 
 type UpsertImportedCardParams struct {
@@ -518,10 +518,15 @@ type UpsertImportedCardParams struct {
 	ImportDuePosition pgtype.Int4
 }
 
+type UpsertImportedCardRow struct {
+	ID      pgtype.UUID
+	Created bool
+}
+
 // cards.deck_id comes from the CARD's own home deck, never flattened to the note's deck
 // (architecture.md §20). ON CONFLICT keeps the existing card id, and with it its
 // user_card_state and review_log history (docs/schema.md's card-regeneration trap).
-func (q *Queries) UpsertImportedCard(ctx context.Context, arg UpsertImportedCardParams) (Card, error) {
+func (q *Queries) UpsertImportedCard(ctx context.Context, arg UpsertImportedCardParams) (UpsertImportedCardRow, error) {
 	row := q.db.QueryRow(ctx, upsertImportedCard,
 		arg.NoteID,
 		arg.TemplateID,
@@ -530,15 +535,7 @@ func (q *Queries) UpsertImportedCard(ctx context.Context, arg UpsertImportedCard
 		arg.AnkiID,
 		arg.ImportDuePosition,
 	)
-	var i Card
-	err := row.Scan(
-		&i.ID,
-		&i.NoteID,
-		&i.TemplateID,
-		&i.Ordinal,
-		&i.DeckID,
-		&i.AnkiID,
-		&i.ImportDuePosition,
-	)
+	var i UpsertImportedCardRow
+	err := row.Scan(&i.ID, &i.Created)
 	return i, err
 }

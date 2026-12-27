@@ -175,7 +175,6 @@ func TestStaleForm_Refused(t *testing.T) {
 		{path: deckPath + "/notes/bulk-tag-remove", body: "tags=old&note_id=" + noteID},
 		{path: deckPath + "/notes/bulk-delete", body: "note_id=" + noteID},
 		{path: deckPath + "/notes/bulk-release-day", body: "release_day=3&note_id=" + noteID},
-		{path: deckPath + "/notes/" + noteID + "/suspend-cards"},
 		{path: "/notes/" + noteID + "/edit", body: noteForm},
 		{path: "/notes/" + noteID + "/move", body: "target_deck_id=" + ownDeckID},
 		{path: "/notes/" + noteID + "/delete"},

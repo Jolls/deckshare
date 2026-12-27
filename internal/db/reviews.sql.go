@@ -21,19 +21,17 @@ JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
 JOIN card_release_days crd ON crd.card_id = c.id
 LEFT JOIN user_card_state ucs ON ucs.user_id = $1 AND ucs.card_id = c.id
 WHERE c.deck_id = $2
-  AND NOT COALESCE(ucs.suspended, false)
-  AND (ucs.buried_until IS NULL OR ucs.buried_until <= ($3::timestamptz)::date)
-  AND (COALESCE(ucs.state, 0) = 0 OR ucs.due <= $4::timestamptz + make_interval(mins => $5::int))
-  AND (ucs.last_review IS NULL OR ucs.last_review < $3::timestamptz)
+  AND (COALESCE(ucs.state, 0) = 0 OR ucs.due <= $3::timestamptz + make_interval(mins => $4::int))
+  AND (ucs.last_review IS NULL OR ucs.last_review < $5::timestamptz)
   AND (COALESCE(ucs.state, 0) <> 0 OR crd.release_day <= $6::int)
 `
 
 type CountQueueForDeckParams struct {
 	UserID           pgtype.UUID
 	DeckID           pgtype.UUID
-	StudyDayStart    pgtype.Timestamptz
 	Now              pgtype.Timestamptz
 	LookAheadMinutes int32
+	StudyDayStart    pgtype.Timestamptz
 	CurrentClassDay  int32
 }
 
@@ -44,7 +42,7 @@ type CountQueueForDeckRow struct {
 }
 
 // Queue summary (New/Learning/Due) for one deck's study page (#80). Same eligibility filters as
-// ListDueCardsForStudy -- suspended, buried, due now or earlier, not already reviewed today, and
+// ListDueCardsForStudy -- due now or earlier, not already reviewed today, and
 // the release-day gate (#242) -- so the counts agree with what /decks/{id}/review actually
 // serves. Gating the fetch without gating the counts would have a paced deck advertise "300 new"
 // while serving 20, which is the #101/#106 divergence repeated. Learning folds together state 1
@@ -53,9 +51,9 @@ func (q *Queries) CountQueueForDeck(ctx context.Context, arg CountQueueForDeckPa
 	row := q.db.QueryRow(ctx, countQueueForDeck,
 		arg.UserID,
 		arg.DeckID,
-		arg.StudyDayStart,
 		arg.Now,
 		arg.LookAheadMinutes,
+		arg.StudyDayStart,
 		arg.CurrentClassDay,
 	)
 	var i CountQueueForDeckRow
@@ -82,18 +80,16 @@ JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1
 JOIN la ON la.deck_id = c.deck_id
 JOIN card_release_days crd ON crd.card_id = c.id
 LEFT JOIN user_card_state ucs ON ucs.user_id = $1 AND ucs.card_id = c.id
-WHERE NOT COALESCE(ucs.suspended, false)
-  AND (ucs.buried_until IS NULL OR ucs.buried_until <= ($2::timestamptz)::date)
-  AND (COALESCE(ucs.state, 0) = 0 OR ucs.due <= $3::timestamptz + make_interval(mins => la.look_ahead_minutes))
-  AND (ucs.last_review IS NULL OR ucs.last_review < $2::timestamptz)
+WHERE (COALESCE(ucs.state, 0) = 0 OR ucs.due <= $2::timestamptz + make_interval(mins => la.look_ahead_minutes))
+  AND (ucs.last_review IS NULL OR ucs.last_review < $3::timestamptz)
   AND (COALESCE(ucs.state, 0) <> 0 OR crd.release_day <= la.current_class_day)
 GROUP BY c.deck_id
 `
 
 type CountQueueForUserParams struct {
 	UserID           pgtype.UUID
-	StudyDayStart    pgtype.Timestamptz
 	Now              pgtype.Timestamptz
+	StudyDayStart    pgtype.Timestamptz
 	DeckIds          []pgtype.UUID
 	LookAheadMinutes []int32
 	CurrentClassDays []int32
@@ -121,8 +117,8 @@ type CountQueueForUserRow struct {
 func (q *Queries) CountQueueForUser(ctx context.Context, arg CountQueueForUserParams) ([]CountQueueForUserRow, error) {
 	rows, err := q.db.Query(ctx, countQueueForUser,
 		arg.UserID,
-		arg.StudyDayStart,
 		arg.Now,
+		arg.StudyDayStart,
 		arg.DeckIds,
 		arg.LookAheadMinutes,
 		arg.CurrentClassDays,
@@ -348,8 +344,6 @@ WITH scored AS (
            t.name                                      AS template_name,
            t.qfmt                                      AS qfmt,
            t.afmt                                      AS afmt,
-           COALESCE(ucs.suspended, false)               AS suspended,
-           ucs.buried_until                            AS buried_until,
            CASE
                -- New-card gather order (#82) and the rev.order key (#116): both defined once, in
                -- migration 00026 (#219) -- the same functions rank the cap boundaries below, so
@@ -389,10 +383,8 @@ LEFT JOIN LATERAL (
     FROM cards c2
     JOIN user_card_state u2 ON u2.user_id = $4 AND u2.card_id = c2.id
     WHERE c2.deck_id = $5 AND u2.state = 2
-      AND NOT u2.suspended
-      AND (u2.buried_until IS NULL OR u2.buried_until <= ($6::timestamptz)::date)
-      AND u2.due <= $7::timestamptz + make_interval(mins => $8::int)
-      AND (u2.last_review IS NULL OR u2.last_review < $6::timestamptz)
+      AND u2.due <= $6::timestamptz + make_interval(mins => $7::int)
+      AND (u2.last_review IS NULL OR u2.last_review < $8::timestamptz)
     ORDER BY cutoff_key, c2.id
     OFFSET GREATEST($9::int - 1, 0)
     LIMIT 1
@@ -405,9 +397,6 @@ LEFT JOIN LATERAL (
     LEFT JOIN user_card_state u2
            ON u2.user_id = $4 AND u2.card_id = c2.id
     WHERE c2.deck_id = $5 AND COALESCE(u2.state, 0) = 0
-      -- Neither may a suspended or buried card occupy a rank (#338), for the same reason as below.
-      AND NOT COALESCE(u2.suspended, false)
-      AND (u2.buried_until IS NULL OR u2.buried_until <= ($6::timestamptz)::date)
       -- The release gate applies here too (#242), not just to the rows served below: this
       -- subquery ranks never-seen cards to find the allowance boundary, and a card the gate
       -- excludes must not occupy a rank -- otherwise a locked lesson sitting early in
@@ -417,14 +406,13 @@ LEFT JOIN LATERAL (
     OFFSET GREATEST($11::int - 1, 0)
     LIMIT 1
 ) new_cutoff ON true
-WHERE NOT scored.suspended
-  AND (scored.buried_until IS NULL OR scored.buried_until <= ($6::timestamptz)::date)
+WHERE
   -- look_ahead_minutes (#154, decks.preset "due.lookAheadMinutes", default 0) widens the due
   -- cutoff past "now" by an explicit opt-in amount; the rev_cutoff subquery above must widen it
   -- identically, or the daily review cap's boundary would be computed over a different-sized
   -- eligible set than this filter admits.
-  AND (scored.unseen OR scored.due <= $7::timestamptz + make_interval(mins => $8::int))
-  AND (scored.last_review IS NULL OR scored.last_review < $6::timestamptz)
+  (scored.unseen OR scored.due <= $6::timestamptz + make_interval(mins => $7::int))
+  AND (scored.last_review IS NULL OR scored.last_review < $8::timestamptz)
   -- The release-day gate (#242, #238): a note assigned to a later class meeting is not eligible
   -- to be INTRODUCED yet. current_class_day is internal/review.ReleaseGateDay's value -- the
   -- deck's calendar resolved against the student's own study day, or a class day past every
@@ -472,9 +460,9 @@ type ListDueCardsForStudyParams struct {
 	HashSeed         string
 	UserID           pgtype.UUID
 	DeckID           pgtype.UUID
-	StudyDayStart    pgtype.Timestamptz
 	Now              pgtype.Timestamptz
 	LookAheadMinutes int32
+	StudyDayStart    pgtype.Timestamptz
 	RevRemaining     int32
 	CurrentClassDay  int32
 	NewRemaining     int32
@@ -529,8 +517,8 @@ type ListDueCardsForStudyRow struct {
 // key on (group_bit, sort_key, card_id).
 //
 // "Never seen" means never answered, here and in every query below: no user_card_state row, or a row
-// still at state 0. Suspending, burying or flagging a card before its first answer inserts such a
-// row, and the card stays under the new-card rules (#338).
+// still at state 0. Importing a new card that has a flag inserts such a row, and the card stays under
+// the new-card rules (#338).
 // The cutoff for the review-state side of the deck's combined new+due daily total (#118;
 // rev_remaining is that side's share, FetchAllowances): the (raw_key, id) of the review-state card
 // ranked last within the share, in the same rev_order this query serves review-state cards in. LATERAL +
@@ -549,9 +537,9 @@ func (q *Queries) ListDueCardsForStudy(ctx context.Context, arg ListDueCardsForS
 		arg.HashSeed,
 		arg.UserID,
 		arg.DeckID,
-		arg.StudyDayStart,
 		arg.Now,
 		arg.LookAheadMinutes,
+		arg.StudyDayStart,
 		arg.RevRemaining,
 		arg.CurrentClassDay,
 		arg.NewRemaining,
@@ -624,11 +612,9 @@ WITH scored AS (
     LEFT JOIN user_card_state ucs ON ucs.user_id = $5 AND ucs.card_id = c.id
     WHERE c.deck_id = $6
       AND COALESCE(ucs.state, 0) = 0
-      AND NOT COALESCE(ucs.suspended, false)
-      AND (ucs.buried_until IS NULL OR ucs.buried_until <= ($7::timestamptz)::date)
       -- The release gate (#242) -- every row here is never-seen by construction, so it applies
       -- unconditionally; see ListDueCardsForStudy's copy for the full reasoning.
-      AND crd.release_day <= $8::int
+      AND crd.release_day <= $7::int
 )
 SELECT scored.card_id, scored.card_ordinal,
        now()::timestamptz                          AS due,
@@ -665,7 +651,6 @@ type ListNewCardsForStudyParams struct {
 	BatchSize       int32
 	UserID          pgtype.UUID
 	DeckID          pgtype.UUID
-	StudyDayStart   pgtype.Timestamptz
 	CurrentClassDay int32
 }
 
@@ -707,7 +692,6 @@ func (q *Queries) ListNewCardsForStudy(ctx context.Context, arg ListNewCardsForS
 		arg.BatchSize,
 		arg.UserID,
 		arg.DeckID,
-		arg.StudyDayStart,
 		arg.CurrentClassDay,
 	)
 	if err != nil {
@@ -811,8 +795,6 @@ WITH scored AS (
            t.name                                      AS template_name,
            t.qfmt                                      AS qfmt,
            t.afmt                                      AS afmt,
-           ucs.suspended                                AS suspended,
-           ucs.buried_until                            AS buried_until,
            deckshare_rev_key($1::text, ucs.due, ucs.scheduled_days, c.id, $2::text) AS raw_key
     FROM cards c
     JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $3
@@ -836,20 +818,17 @@ LEFT JOIN LATERAL (
     FROM cards c2
     JOIN user_card_state u2 ON u2.user_id = $3 AND u2.card_id = c2.id
     WHERE c2.deck_id = $4 AND u2.state = 2
-      AND NOT u2.suspended
-      AND (u2.buried_until IS NULL OR u2.buried_until <= ($5::timestamptz)::date)
-      AND u2.due <= $6::timestamptz + make_interval(mins => $7::int)
-      AND (u2.last_review IS NULL OR u2.last_review < $5::timestamptz)
+      AND u2.due <= $5::timestamptz + make_interval(mins => $6::int)
+      AND (u2.last_review IS NULL OR u2.last_review < $7::timestamptz)
     ORDER BY cutoff_key, c2.id
     OFFSET GREATEST($8::int - 1, 0)
     LIMIT 1
 ) rev_cutoff ON true
-WHERE NOT scored.suspended
-  AND (scored.buried_until IS NULL OR scored.buried_until <= ($5::timestamptz)::date)
+WHERE
   -- look_ahead_minutes (#154): same widening and same reason as ListDueCardsForStudy's doc comment
   -- above -- this filter and its rev_cutoff subquery must agree on the cutoff.
-  AND scored.due <= $6::timestamptz + make_interval(mins => $7::int)
-  AND (scored.last_review IS NULL OR scored.last_review < $5::timestamptz)
+  scored.due <= $5::timestamptz + make_interval(mins => $6::int)
+  AND (scored.last_review IS NULL OR scored.last_review < $7::timestamptz)
   AND (scored.state IS DISTINCT FROM 2
        OR ($8::int > 0
            AND (rev_cutoff.cutoff_key IS NULL
@@ -864,9 +843,9 @@ type ListReviewCardsForStudyParams struct {
 	HashSeed         string
 	UserID           pgtype.UUID
 	DeckID           pgtype.UUID
-	StudyDayStart    pgtype.Timestamptz
 	Now              pgtype.Timestamptz
 	LookAheadMinutes int32
+	StudyDayStart    pgtype.Timestamptz
 	RevRemaining     int32
 	CursorKey        float64
 	CursorCardID     pgtype.UUID
@@ -906,9 +885,9 @@ func (q *Queries) ListReviewCardsForStudy(ctx context.Context, arg ListReviewCar
 		arg.HashSeed,
 		arg.UserID,
 		arg.DeckID,
-		arg.StudyDayStart,
 		arg.Now,
 		arg.LookAheadMinutes,
+		arg.StudyDayStart,
 		arg.RevRemaining,
 		arg.CursorKey,
 		arg.CursorCardID,
@@ -1015,7 +994,6 @@ JOIN card_release_days crd ON crd.card_id = c.id
 LEFT JOIN user_card_state ucs ON ucs.user_id = $1 AND ucs.card_id = c.id
 WHERE c.deck_id = $2
   AND COALESCE(ucs.state, 0) = 0
-  AND NOT COALESCE(ucs.suspended, false)
   AND crd.release_day > $3::int
 ORDER BY crd.release_day
 LIMIT 1
@@ -1043,8 +1021,7 @@ type NextLockedLessonParams struct {
 // Deliberately the same eligibility shape as CountQueueForDeck's new_count, one predicate
 // inverted: never-introduced cards whose lesson is BEYOND the current class day rather than at or
 // before it. The two together partition the deck's never-introduced cards, so a deck can never show
-// both "New: 0" and no unlock date while cards are still waiting. A suspended card is waiting on the
-// user, not the calendar, so it is left out; a buried one will be back, so it is not.
+// both "New: 0" and no unlock date while cards are still waiting.
 func (q *Queries) NextLockedLesson(ctx context.Context, arg NextLockedLessonParams) (int32, error) {
 	row := q.db.QueryRow(ctx, nextLockedLesson, arg.UserID, arg.DeckID, arg.CurrentClassDay)
 	var next_lesson int32

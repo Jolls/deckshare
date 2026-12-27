@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.43] - 2026-12-26
+## [0.3.44] - 2026-12-26
 
 ### New features
 - Other clozes marked: On the answer side of a cloze card, the words tested by the note's other
@@ -23,7 +23,7 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Report a problem in Study All: Tell a deck's editors about a bad card without leaving Study All.
 - Stats page: Your recall, pass rate, reviews and cards due, with charts.
 - Upcoming reviews: The Stats page now shows how many cards are due each day for the next 30 days,
-  and how many of your cards are new, being learned, in review or suspended.
+  and how many of your cards are new, being learned or in review.
 - Typed answers: Cards that ask you to type the answer now show which characters you got right, wrong
   or missed. Press Enter to check your answer.
 - More typed answers: Cards can now ignore capital letters or accents in what you type, or ask for the
@@ -48,15 +48,14 @@ continue on indented lines). The section's version must also appear in `CHANGELO
   computer.
 - Release notes: This page, and a bar that appears after an update.
 - Password reset links: An admin can generate a one-time link if you forget your password.
-- Suspend, bury and flag: Set a card aside while studying or from the notes list.
+- No suspending or burying: Every card in a deck comes up in study, including any you had suspended or
+  buried. Cards you suspended in Anki are active once imported, and the deck page tells you how many
+  there were. If something is wrong with a card, use Report a problem.
 - Closed instances: Sign-ups can be turned off.
 
 ### Bug fixes
-- Left today: New cards you had buried or suspended are counted again once they come back.
 - Daily limit: A study session now stops at the deck's daily limit instead of running past it.
   Learning cards still come on top.
-- Set-aside new cards: A new card you buried, suspended or marked before answering it now follows
-  the deck's new-card limit and lesson dates when it comes back.
 - Recall: Cards you haven't answered yet no longer lower the Recall figure on the Stats page and the
   instructor dashboard.
 - Keep studying: Pressing it right after your last card no longer leaves you with a blank page.
@@ -79,7 +78,8 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Exporting a deck: The file now includes the deck's images and audio. Decks made with AI import can be
   exported too.
 - Re-importing a deck you exported no longer counts your reviews twice.
-- Importing from Anki: Suspended cards that you had already studied stay suspended.
+- Importing from Anki: Deck descriptions and right-to-left fields are no longer lost when the file is in
+  Anki's newer format.
 - Cloze cards: A hidden word inside a link address, an image description or text with furigana no longer
   breaks the card, and a < sign in or before one no longer hides the text around it.
 - Note types, tags and deck names now have sensible size limits.

@@ -36,23 +36,22 @@ func (q *Queries) GetStudyDayGoals(ctx context.Context, arg GetStudyDayGoalsPara
 
 const listDecksGradedToday = `-- name: ListDecksGradedToday :many
 SELECT d.id AS deck_id, d.preset,
-       COALESCE(bool_or(rl.state_before IN (0, 2) AND rl.id = ANY($1::uuid[])), false)::boolean AS used_allowance
+       bool_or(rl.state_before IN (0, 2))::boolean AS used_allowance
 FROM review_log rl
 JOIN cards c        ON c.id = rl.card_id
 JOIN decks d        ON d.id = c.deck_id
-JOIN deck_access da ON da.deck_id = d.id AND da.user_id = $2
+JOIN deck_access da ON da.deck_id = d.id AND da.user_id = $1
                    AND da.can_view AND da.can_study
-WHERE rl.user_id = $2
-  AND (rl.id = ANY($1::uuid[]) OR d.id = $3::uuid)
-  AND rl.reviewed_at >= $4::timestamptz
-  AND rl.reviewed_at <  $5::timestamptz
+WHERE rl.user_id = $1
+  AND rl.id = ANY($2::uuid[])
+  AND rl.reviewed_at >= $3::timestamptz
+  AND rl.reviewed_at <  $4::timestamptz
 GROUP BY d.id
 `
 
 type ListDecksGradedTodayParams struct {
-	EventIds      []pgtype.UUID
 	UserID        pgtype.UUID
-	DeckID        pgtype.UUID
+	EventIds      []pgtype.UUID
 	StudyDayStart pgtype.Timestamptz
 	StudyDayEnd   pgtype.Timestamptz
 }
@@ -63,17 +62,15 @@ type ListDecksGradedTodayRow struct {
 	UsedAllowance bool
 }
 
-// The decks a goal check covers: those event_ids (one batch's applied grades) belong to, and deck_id
-// (the deck a card was just buried or suspended in) if it is set. Either way only a deck with an
+// The decks a goal check covers: those event_ids (one batch's applied grades) belong to, with an
 // answer inside the current study day -- a late grade for an earlier day must not earn today's
-// points. used_allowance is whether any of event_ids consumed the daily limit (never-seen or review-state, the same markers as
-// CountStudiedToday): a requeued Again/Hard card carries 1 or 3 and never
-// does.
+// points. used_allowance is whether any of them consumed the daily limit (never-seen or
+// review-state, the same markers as CountStudiedToday): a requeued Again/Hard card carries 1 or 3
+// and never does.
 func (q *Queries) ListDecksGradedToday(ctx context.Context, arg ListDecksGradedTodayParams) ([]ListDecksGradedTodayRow, error) {
 	rows, err := q.db.Query(ctx, listDecksGradedToday,
-		arg.EventIds,
 		arg.UserID,
-		arg.DeckID,
+		arg.EventIds,
 		arg.StudyDayStart,
 		arg.StudyDayEnd,
 	)

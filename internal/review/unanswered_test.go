@@ -9,17 +9,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// A card buried, suspended or flagged before its first answer has a user_card_state row at state 0
-// (UpsertUserCardStateSettings). It has still never been answered, so every new-card rule applies
+// A new card imported with a flag has a user_card_state row at state 0. It has still never been answered, so every new-card rule applies
 // to it exactly as to a card with no row (#338).
 
-// insertUnansweredRow writes that row. buriedUntil nil is a card that was only flagged, or one that
-// has been unsuspended.
-func insertUnansweredRow(t *testing.T, tx pgx.Tx, userID, cardID pgtype.UUID, window StudyDay, suspended bool, buriedUntil *time.Time) {
+// insertUnansweredRow writes that row.
+func insertUnansweredRow(t *testing.T, tx pgx.Tx, userID, cardID pgtype.UUID, window StudyDay) {
 	t.Helper()
 	if _, err := tx.Exec(context.Background(),
-		`INSERT INTO user_card_state (user_id, card_id, due, suspended, buried_until) VALUES ($1, $2, $3, $4, $5)`,
-		userID, cardID, window.Start.Add(-48*time.Hour), suspended, buriedUntil,
+		`INSERT INTO user_card_state (user_id, card_id, due, flag) VALUES ($1, $2, $3, 1)`,
+		userID, cardID, window.Start.Add(-48*time.Hour),
 	); err != nil {
 		t.Fatalf("insert unanswered row: %v", err)
 	}
@@ -37,27 +35,6 @@ func fetchCards(t *testing.T, tx pgx.Tx, f fixture, window StudyDay, s DeckSetti
 
 // Both fetch paths: "mixed" reads new cards through its own query (ListNewCardsForStudy).
 var fetchPaths = []Priority{PriorityDue, PriorityMixed}
-
-func TestBuildBatch_UnansweredRowStillHiddenWhileSetAside(t *testing.T) {
-	for _, priority := range fetchPaths {
-		t.Run(string(priority), func(t *testing.T) {
-			tx := beginTx(t)
-			f := seedFixture(t, tx)
-			cards := seedCards(t, tx, f, 2)
-			window := testStudyDay(0)
-			later := window.Start.AddDate(0, 0, 7)
-			insertUnansweredRow(t, tx, f.UserID, cards[0], window, true, nil)
-			insertUnansweredRow(t, tx, f.UserID, cards[1], window, false, &later)
-
-			s := defaultSettings()
-			s.Priority = priority
-			got := fetchCards(t, tx, f, window, s)
-			if len(got) != 1 || got[0].CardID != f.CardID {
-				t.Errorf("served %d cards, want only the one that is neither suspended nor buried", len(got))
-			}
-		})
-	}
-}
 
 func TestBuildBatch_UnansweredRowFollowsNewCardRules(t *testing.T) {
 	for _, priority := range fetchPaths {
@@ -77,9 +54,8 @@ func TestBuildBatch_UnansweredRowFollowsNewCardRules(t *testing.T) {
 				f := seedFixture(t, tx)
 				cards := append([]pgtype.UUID{f.CardID}, seedCards(t, tx, f, 2)...)
 				window := testStudyDay(0)
-				past := window.Start.AddDate(0, 0, -7)
-				insertUnansweredRow(t, tx, f.UserID, cards[0], window, false, nil)
-				insertUnansweredRow(t, tx, f.UserID, cards[2], window, false, &past)
+				insertUnansweredRow(t, tx, f.UserID, cards[0], window)
+				insertUnansweredRow(t, tx, f.UserID, cards[2], window)
 				for i, id := range cards {
 					setReleaseDay(t, tx, id, 2)
 					setImportDuePosition(t, tx, id, int32(30-10*i)) // reverse of insertion order
@@ -105,45 +81,14 @@ func TestBuildBatch_UnansweredRowFollowsNewCardRules(t *testing.T) {
 	}
 }
 
-// Suspended and still-buried cards sit first in new-card order here: if they held a rank, they would
-// use up the whole allowance and nothing would be served.
-func TestBuildBatch_SetAsideCardDoesNotUseNewAllowance(t *testing.T) {
-	for _, priority := range fetchPaths {
-		t.Run(string(priority), func(t *testing.T) {
-			tx := beginTx(t)
-			f := seedFixture(t, tx)
-			cards := append([]pgtype.UUID{f.CardID}, seedCards(t, tx, f, 3)...)
-			for i, id := range cards {
-				setImportDuePosition(t, tx, id, int32(i+1))
-			}
-			window := testStudyDay(0)
-			later := window.Start.AddDate(0, 0, 7)
-			insertUnansweredRow(t, tx, f.UserID, cards[0], window, true, nil)
-			insertUnansweredRow(t, tx, f.UserID, cards[1], window, false, &later)
-
-			s := defaultSettings()
-			s.Priority = priority
-			s.NewPerDay = 1
-			got := fetchCards(t, tx, f, window, s)
-			if len(got) != 1 || got[0].CardID != cards[2] {
-				t.Errorf("served %d cards, want exactly the first available new card", len(got))
-			}
-		})
-	}
-}
-
 // An unlock line that skipped these cards would leave a deck showing "New: 0" and no date (#243).
 func TestNextLockedLesson_UnansweredRowStillWaits(t *testing.T) {
 	tx := beginTx(t)
 	f := seedFixture(t, tx)
-	suspended := seedCards(t, tx, f, 1)[0]
-	setReleaseDay(t, tx, suspended, 3)
 	setReleaseDay(t, tx, f.CardID, 5)
-	window := testStudyDay(0)
-	insertUnansweredRow(t, tx, f.UserID, suspended, window, true, nil)
-	insertUnansweredRow(t, tx, f.UserID, f.CardID, window, false, nil)
+	insertUnansweredRow(t, tx, f.UserID, f.CardID, testStudyDay(0))
 
 	if got := nextLockedLesson(t, tx, f, 2); got != 5 {
-		t.Errorf("next locked lesson = %d, want 5 (the suspended card's lesson 3 is not waiting)", got)
+		t.Errorf("next locked lesson = %d, want 5", got)
 	}
 }

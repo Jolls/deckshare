@@ -158,7 +158,7 @@ func hashSeedFor(userID pgtype.UUID, window StudyDay) string {
 // to the single query. s.LookAheadMinutes is its due/lookAheadMinutes (#154): widens the due<=now
 // cutoff by an explicit opt-in amount, zero by default. extraRounds lets a caller request that
 // many additional full presets for this fetch (#172, "continue studying past today's cap");
-// learning/relearning behaviour, suspended/buried filtering, the study-day last_review exclusion,
+// learning/relearning behaviour, the study-day last_review exclusion,
 // rev.order, priority and lookAheadMinutes are all unaffected, and extraRounds never changes what
 // is written -- it only inflates the two selection ceilings for this fetch. It is per-request,
 // not a deck setting, which is why it stays out of s.
@@ -294,7 +294,6 @@ func buildMixedBatch(ctx context.Context, q *db.Queries, p fsrs.Params, userID, 
 	newRows, err := q.ListNewCardsForStudy(ctx, db.ListNewCardsForStudyParams{
 		UserID:          userID,
 		DeckID:          deckID,
-		StudyDayStart:   pgtype.Timestamptz{Time: window.Start, Valid: true},
 		CurrentClassDay: classDay,
 		NewRemaining:    newAllowance,
 		CursorKey:       cur.newKeyArg(),

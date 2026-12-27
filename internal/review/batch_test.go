@@ -1375,44 +1375,6 @@ func TestBuildBatch_ExtraRoundStillExcludesReviewedToday(t *testing.T) {
 	}
 }
 
-// TestBuildBatch_ExtraRoundStillExcludesSuspendedAndBuried: the suspended/buried predicates hold
-// the same way under a large extraRounds -- extraRounds only inflates the two quantity ceilings,
-// never the correctness filters.
-func TestBuildBatch_ExtraRoundStillExcludesSuspendedAndBuried(t *testing.T) {
-	tx := beginTx(t)
-	ctx := context.Background()
-	p := mustDefaultParams(t)
-	f := seedFixture(t, tx)
-	extra := seedCards(t, tx, f, 1)
-	suspendedCard := f.CardID
-	buriedCard := extra[0]
-	window := testStudyDay(0)
-	now := window.Start.Add(time.Hour)
-
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO user_card_state (user_id, card_id, due, state, reps, stability, difficulty, last_review, suspended)
-		 VALUES ($1, $2, $3, 2, 1, 2.5, 5.0, $4, true)`,
-		f.UserID, suspendedCard, window.Start.Add(dueCardOffset), window.Start.Add(-24*time.Hour),
-	); err != nil {
-		t.Fatalf("insert suspended card: %v", err)
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO user_card_state (user_id, card_id, due, state, reps, stability, difficulty, last_review, buried_until)
-		 VALUES ($1, $2, $3, 2, 1, 2.5, 5.0, $4, $5)`,
-		f.UserID, buriedCard, window.Start.Add(dueCardOffset), window.Start.Add(-24*time.Hour), window.Start.AddDate(0, 0, 1),
-	); err != nil {
-		t.Fatalf("insert buried card: %v", err)
-	}
-
-	batch, err := BuildBatch(ctx, tx, p, f.UserID, f.DeckID, "D", window, defaultSettings(), Cursor{AtStart: true}, 30, now, 20)
-	if err != nil {
-		t.Fatalf("BuildBatch: %v", err)
-	}
-	if len(batch.Cards) != 0 {
-		t.Fatalf("got %d cards, want 0 (suspended and buried cards stay excluded even under extraRounds=20): %+v", len(batch.Cards), batch.Cards)
-	}
-}
-
 // TestBuildBatch_PriorityMixed_ExtraRound: the mixed path (buildMixedBatch) inflates both sides
 // and still interleaves -- guards against the newRemaining/totalRemaining values only reaching one
 // of the two sub-queries. new.perDay=rev.perDay=2 with extraRounds=1 inflates both to 4; 6 due

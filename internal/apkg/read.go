@@ -504,9 +504,7 @@ func readSchema11(dbh *sql.DB) ([]IrNoteType, []IrDeck, error) {
 }
 
 // readSchema18 decodes the notetypes/fields/templates/decks tables, including their protobuf
-// config columns, using the field numbers in ankischema.go -- confirmed against a real export as
-// of #61 for kind/css/qfmt/afmt/font/size/media/deck-kind. See ankischema.go for which
-// properties are still unverified and therefore left at their zero value.
+// config columns, using the field numbers in ankischema.go.
 func readSchema18(dbh *sql.DB) ([]IrNoteType, []IrDeck, error) {
 	noteTypes, ntByID, err := readNotetypes18(dbh)
 	if err != nil {
@@ -595,13 +593,15 @@ func readFields18(dbh *sql.DB, noteTypes []IrNoteType, ntByID map[int64]int) err
 			return fmt.Errorf("apkg: decoding fields.config for %q: %w", name, err)
 		}
 		font, _ := protoString(fields, fieldConfigFontField)
-		// IsRTL/Sticky are left at their zero value: no field in a real export has either set,
-		// so their protobuf field numbers are still unverified (ankischema.go, #61).
+		rtl, _ := protoUint(fields, fieldConfigRTLField)
+		sticky, _ := protoUint(fields, fieldConfigStickyField)
 		noteTypes[i].Fields = append(noteTypes[i].Fields, IrField{
 			Ordinal: ord,
 			Name:    name,
 			Font:    font,
 			Size:    protoInt32(fields, fieldConfigSizeField),
+			IsRTL:   rtl != 0,
+			Sticky:  sticky != 0,
 		})
 	}
 	return rowsErr(rows, "iterating fields")
@@ -632,13 +632,15 @@ func readTemplates18(dbh *sql.DB, noteTypes []IrNoteType, ntByID map[int64]int) 
 		}
 		qfmt, _ := protoString(fields, tmplConfigQFmtField)
 		afmt, _ := protoString(fields, tmplConfigAFmtField)
-		// BrowserQfmt/BrowserAfmt are left at their zero value: no template in a real export
-		// overrides them, so their protobuf field numbers are still unverified (#61).
+		bqfmt, _ := protoString(fields, tmplConfigBQFmtField)
+		bafmt, _ := protoString(fields, tmplConfigBAFmtField)
 		noteTypes[i].Templates = append(noteTypes[i].Templates, IrTemplate{
-			Ordinal: ord,
-			Name:    name,
-			Qfmt:    qfmt,
-			Afmt:    afmt,
+			Ordinal:     ord,
+			Name:        name,
+			Qfmt:        qfmt,
+			Afmt:        afmt,
+			BrowserQfmt: bqfmt,
+			BrowserAfmt: bafmt,
 		})
 	}
 	return rowsErr(rows, "iterating templates")
@@ -659,8 +661,7 @@ func readDecks18(dbh *sql.DB) ([]IrDeck, error) {
 		if err := rows.Scan(&id, &name, &common, &kind); err != nil {
 			return nil, corrupt("scanning decks row", err)
 		}
-		// decks.common's field numbers (e.g. description) are still unverified (#61): no deck in
-		// a real export sets one. Decoded only to reject a corrupt blob; Description stays "".
+		// Nothing in decks.common is used. Decoded only to reject a corrupt blob.
 		if _, err := decodeProto(common); err != nil {
 			return nil, fmt.Errorf("apkg: decoding decks.common for %q: %w", name, err)
 		}
@@ -668,15 +669,15 @@ func readDecks18(dbh *sql.DB) ([]IrDeck, error) {
 		if err != nil {
 			return nil, fmt.Errorf("apkg: decoding decks.kind for %q: %w", name, err)
 		}
-		// decks.kind is a oneof: field 1 (deckKindNormalField) wraps a non-filtered deck's
-		// config, confirmed against a real export (#61). The filtered variant's own field number
-		// is still unverified, but Anki decks are one or the other, so "the Normal variant is
-		// absent" correctly identifies a filtered deck without needing that number.
-		_, isNormal := protoMessage(kindFields, deckKindNormalField)
+		// decks.kind is a oneof: the normal variant holds the description, and any other means a
+		// filtered deck, which has none.
+		normal, isNormal := protoMessage(kindFields, deckKindNormalField)
+		desc, _ := protoString(normal, deckNormalDescField)
 		decks = append(decks, IrDeck{
-			AnkiID:     id,
-			Name:       normaliseDeckName(name),
-			IsFiltered: !isNormal,
+			AnkiID:      id,
+			Name:        normaliseDeckName(name),
+			Description: desc,
+			IsFiltered:  !isNormal,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -785,8 +786,6 @@ func readCards(dbh *sql.DB, crt time.Time) ([]IrCard, error) {
 			Reps:               reps,
 			Lapses:             lapses,
 			Flag:               int16(flags & ankiFlagMask),
-			Suspended:          queue == ankiQueueSuspended,
-			Buried:             queue == ankiQueueSchedBuried || queue == ankiQueueUserBuried,
 			FSRS:               fsrs,
 		})
 	}

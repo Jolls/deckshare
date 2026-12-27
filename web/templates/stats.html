@@ -78,7 +78,7 @@
     <div class="table-scroll">
     <table>
         <thead>
-            <tr><th>Deck</th><th>New</th><th>Learning</th><th>Review</th><th>Relearning</th><th>Suspended</th></tr>
+            <tr><th>Deck</th><th>New</th><th>Learning</th><th>Review</th><th>Relearning</th></tr>
         </thead>
         <tbody>
             {{with .CardsOverall}}
@@ -88,7 +88,6 @@
                 <td>{{.Learning}}</td>
                 <td>{{.Review}}</td>
                 <td>{{.Relearning}}</td>
-                <td>{{.Suspended}}</td>
             </tr>
             {{end}}
             {{range .Cards}}
@@ -98,7 +97,6 @@
                 <td>{{.Learning}}</td>
                 <td>{{.Review}}</td>
                 <td>{{.Relearning}}</td>
-                <td>{{.Suspended}}</td>
             </tr>
             {{end}}
         </tbody>
@@ -109,7 +107,7 @@
 <section>
     <h2>Upcoming reviews</h2>
     {{.ForecastChart}}
-    <p><small>Cards you've already started, on the day they're due. New and suspended cards aren't included.</small></p>
+    <p><small>Cards you've already started, on the day they're due. New cards aren't included.</small></p>
 </section>
 
 <section>

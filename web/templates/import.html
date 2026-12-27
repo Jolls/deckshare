@@ -3,7 +3,8 @@
 {{template "errorMsg" .Error}}
 <form method="post" action="/import?u={{.User.ID}}" enctype="multipart/form-data">
     <label for="file">.apkg or .colpkg file</label>
-    <input type="file" id="file" name="file" accept=".apkg,.colpkg" required>
+    <input type="file" id="file" name="file" accept=".apkg,.colpkg" aria-describedby="file-help" required>
+    <small id="file-help">Cards you suspended in Anki become active here.</small>
 
     <button type="submit">Import</button>
 </form>

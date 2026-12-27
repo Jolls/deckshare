@@ -14,7 +14,20 @@ For each fixture, record here:
 
 | File | Anki version | Schema | Exercises |
 |---|---|---|---|
-| `mathematics-schema18.apkg` | recent Anki, modern zstd container (`meta` version 3) — exact version unconfirmed | 18 | Real notetypes/fields/templates/decks tables; a Basic-family note type plus a real Cloze note with content; 13 media files; the media protobuf list. Closes [#61](https://github.com/Jolls/deckshare/issues/61) for kind/css/qfmt/afmt/font/size/media/deck-kind. Does not exercise: RTL/sticky field flags, browser-format template overrides, a deck description, a filtered deck, non-ASCII media filenames, or `revlog` (0 rows). |
+| `mathematics-schema18.apkg` | recent Anki, modern zstd container (`meta` version 3) — exact version unconfirmed | 18 | Real notetypes/fields/templates/decks tables; a Basic-family note type plus a real Cloze note with content; 13 media files; the media protobuf list. Closes [#61](https://github.com/Jolls/deckshare/issues/61) for kind/css/qfmt/afmt/font/size/media/deck-kind. |
+| `fixture-schema11.apkg` | 26.11 (official Python package, Windows), "Support older Anki versions", with scheduling | 11 | Everything in the list below, in the legacy container (JSON media index, nothing compressed). |
+| `fixture-schema18.apkg` | same, modern format, with scheduling | 18 | The same collection in the modern container. |
+| `fixture-schema18-no-scheduling.apkg` | same, modern format, without scheduling | 18 | No FSRS data, no history, no flags; the filtered deck arrives as an ordinary one. |
+| `fixture-schema18.colpkg` | same, whole-collection export | 18 | `.colpkg`, including Anki's unused stock note types. |
+
+The four `fixture-*` files ([#346](https://github.com/Jolls/deckshare/issues/346)) are one self-made
+collection: a two-template note type with a right-to-left field, a sticky field, a non-default font,
+the second field as sort field and browser-only templates; a cloze note type with a hint, a repeated
+number, media and MathJax; `café.png`, `画像.png` and a sound; a deck description; nested tags; real
+FSRS reviews (learning, review, lapse, a manual "set due date"); two suspended cards, one of them
+reviewed; a buried card; two flagged cards; and a filtered deck holding two cards.
+`internal/apkg/fixture_test.go` reads and round-trips all four. The script that made them isn't kept:
+it uses Anki's AGPL package, which stays out of this repo (CLAUDE.md §2.8).
 
 ### Inspected but not committed
 
@@ -26,40 +39,8 @@ architecture.md §12. Findings are recorded in words in
 confirmed", and the two real-world traps it exposed are now covered by synthetic regression
 tests (`buildDowngradeStubPackage()`).
 
-**One real fixture is committed** (`mathematics-schema18.apkg`, table above) — a small hand-built
-collection, so unlike the geography deck it carries no third-party licensing question. The
-schema-11 findings folded into `docs/apkg-format.md` still come from the (uncommitted) geography
-deck above; the schema-18 findings come from this fixture.
-
-### What to export, and why this specific set
-
-One small hand-built collection, four exports, covers every dimension `docs/apkg-format.md`'s
-Fixtures section asks for (schema 11 and 18+; with and without FSRS data; media; cloze; non-ASCII
-filenames; `.colpkg` as well as `.apkg`) without a combinatorial number of files:
-
-1. Build a tiny test collection in Anki: a **Basic** note type with 2–3 notes (attach an image to
-   one, and rename another media file to something non-ASCII, e.g. `café.png` or `画像.png`,
-   before attaching it), a **Cloze** note type with at least one note carrying `{{c1::}}` and
-   `{{c2::}}` in the same field (exercises the "other cloze numbers show as plain text" rule in
-   architecture.md §8), and a handful of real reviews on some of them (press Again/Good a few
-   times) so `revlog` and `cards.data` carry real FSRS state — Anki defaults to FSRS since 23.10,
-   so this falls out naturally.
-2. Export four ways from that one collection:
-   - `.apkg`, **"Support older Anki versions" checked** (schema 11, legacy container), **scheduling
-     checked** → schema 11 + FSRS + cloze + media + non-ASCII, one file. **Still open** — the
-     committed fixture is schema 18 only.
-   - `.apkg`, **"Support older Anki versions" unchecked** (schema 18+, modern/zstd container),
-     scheduling checked → the fixture that closes [#61](https://github.com/Jolls/deckshare/issues/61)
-     (verifying the protobuf field numbers `apkg-format.md` marked ❓). **Done** —
-     `mathematics-schema18.apkg`, though it still leaves RTL/sticky field flags, browser-format
-     template overrides, a deck description, a filtered deck, non-ASCII filenames, and `revlog`
-     data unexercised; see the table above.
-   - Same as above, **scheduling unchecked** → covers "without FSRS data" for schema 18. **Still
-     open.**
-   - Full collection **`.colpkg`** export → always carries `revlog`; exercises the `.colpkg`
-     container path specifically, which nothing else here does. **Still open.**
-3. Drop new exports in this directory, fill in the table above, and correct `docs/apkg-format.md`
-   in place wherever a fixture disagrees with what it currently guesses.
+The committed fixtures are all self-made collections, so unlike the geography deck they carry no
+third-party licensing question.
 
 ---
 
@@ -73,15 +54,11 @@ coincidence). It was removed with the rest of that implementation (architecture.
 
 **Rebuild its equivalent in Go, as test-helper code inside [#58](https://github.com/Jolls/deckshare/issues/58)
 (`.apkg` import), not as a standalone script producing committed binaries.** A synthetic fixture
-is only as trustworthy as the spec it's built from, and `apkg-format.md` marks most of schema 18
-❓ — unverified against a real export. Hand-building a synthetic schema-18 fixture ahead of a real
-one risks baking today's guess into a "fixture" that looks authoritative but just tests itself.
-The real exports above are what actually close those ❓ marks; synthetic fixtures are for the
-adversarial cases no real export will conveniently contain (malformed `ord` arrays, `due`/`odue`
-far enough apart to catch a column mix-up), which is exactly what makes them worth building as
-parameterizable Go code rather than a handful of static files. See `docs/apkg-format.md`'s
+is only as trustworthy as the spec it's built from; the real exports above are what test the format.
+Synthetic ones are for the adversarial cases no real export will conveniently contain (malformed `ord`
+arrays, `due`/`odue` far enough apart to catch a column mix-up), which is why they're parameterizable
+Go code rather than a handful of static files. See `docs/apkg-format.md`'s
 Fixtures section for what made the TS-era fixtures worth having and the two properties worth
 keeping adversarial.
 
-**Replace synthetic fixtures with real exports as soon as one is available**, and correct
-`docs/apkg-format.md` in place wherever the two disagree.
+Correct `docs/apkg-format.md` in place wherever a new real export disagrees with it.

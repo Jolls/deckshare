@@ -56,22 +56,21 @@ WHERE user_id = sqlc.arg(user_id) AND study_day >= sqlc.arg(first_day)::date;
 SELECT * FROM study_day_goals
 WHERE user_id = sqlc.arg(user_id) AND study_day = sqlc.arg(study_day);
 
--- The decks a goal check covers: those event_ids (one batch's applied grades) belong to, and deck_id
--- (the deck a card was just buried or suspended in) if it is set. Either way only a deck with an
+-- The decks a goal check covers: those event_ids (one batch's applied grades) belong to, with an
 -- answer inside the current study day -- a late grade for an earlier day must not earn today's
--- points. used_allowance is whether any of event_ids consumed the daily limit (never-seen or review-state, the same markers as
--- CountStudiedToday): a requeued Again/Hard card carries 1 or 3 and never
--- does.
+-- points. used_allowance is whether any of them consumed the daily limit (never-seen or
+-- review-state, the same markers as CountStudiedToday): a requeued Again/Hard card carries 1 or 3
+-- and never does.
 -- name: ListDecksGradedToday :many
 SELECT d.id AS deck_id, d.preset,
-       COALESCE(bool_or(rl.state_before IN (0, 2) AND rl.id = ANY(sqlc.arg(event_ids)::uuid[])), false)::boolean AS used_allowance
+       bool_or(rl.state_before IN (0, 2))::boolean AS used_allowance
 FROM review_log rl
 JOIN cards c        ON c.id = rl.card_id
 JOIN decks d        ON d.id = c.deck_id
 JOIN deck_access da ON da.deck_id = d.id AND da.user_id = sqlc.arg(user_id)
                    AND da.can_view AND da.can_study
 WHERE rl.user_id = sqlc.arg(user_id)
-  AND (rl.id = ANY(sqlc.arg(event_ids)::uuid[]) OR d.id = sqlc.narg(deck_id)::uuid)
+  AND rl.id = ANY(sqlc.arg(event_ids)::uuid[])
   AND rl.reviewed_at >= sqlc.arg(study_day_start)::timestamptz
   AND rl.reviewed_at <  sqlc.arg(study_day_end)::timestamptz
 GROUP BY d.id;

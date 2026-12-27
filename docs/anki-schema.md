@@ -40,10 +40,9 @@ codebase cares about are documented here (the same split `apkg-format.md` uses):
   tags live as JSON blobs inside the single-row `col` table. This is what the one verified
   export (v53, exported ~2025-04) actually contains, and it is still what a shared deck
   commonly exports as, "support older Anki versions" or not.
-- **Schema 18+** ❓ — note types, decks, deck options, and config move into real tables
+- **Schema 18+** ✅ — note types, decks, deck options, and config move into real tables
   (`notetypes`, `fields`, `templates`, `decks`, `deck_config`, `config`), and their per-row
-  settings column becomes a **protobuf blob**, not JSON. No real schema-18 file has been
-  inspected yet; this section is the single highest-value gap to close with a fixture.
+  settings column becomes a **protobuf blob**, not JSON.
 
 `notes`, `cards`, `revlog`, and `graves` keep the same shape across both — they were never
 part of the schema-18 migration.
@@ -212,20 +211,19 @@ against a real export with FSRS-optimised deck options.
 
 ---
 
-## Tables introduced in schema 18+ (all ❓, unverified)
+## Tables introduced in schema 18+
 
 Real tables replacing the `col.models`/`col.decks`/`col.dconf`/`col.tags` JSON blobs. Each
 row's settings live in a `config`/`common`/`kind` column that is a **protobuf message, not
-JSON** — decoding it needs a schema (field numbers), which is what
-`internal/apkg/protobuf.go` and `ankischema.go` exist to hold, and both are themselves
-unverified against a real schema-18 file.
+JSON** — decoding it needs a schema (field numbers), which `internal/apkg/ankischema.go` holds for
+the values we read, each taken from a real export (`apkg-format.md`).
 
 | Table | Key columns | Config column(s) | Notes |
 |---|---|---|---|
 | `notetypes` | `id`, `name`, `mtime_secs`, `usn` | `config` (protobuf) | Replaces `col.models[id]`'s top-level fields (`type`/`sortf`/`css`/`req` move into the protobuf). |
 | `fields` | `ntid` (FK), `ord`, `name` | `config` (protobuf) | Replaces `flds[]` entries. Protobuf carries `sticky`/`rtl`/`font`/`size` plus newer options (description, plaintext, exclude-from-search) `col.models` never had. |
 | `templates` | `ntid` (FK), `ord`, `name`, `mtime_secs`, `usn` | `config` (protobuf) | Replaces `tmpls[]` entries: `q_format`/`a_format`/browser variants/target deck. |
-| `decks` | `id`, `name` (`\x1f`-separated hierarchy), `mtime_secs`, `usn` | `common` (protobuf), `kind` (protobuf oneof: normal vs. filtered params) | Replaces `col.decks[id]`. |
+| `decks` | `id`, `name` (`\x1f`-separated hierarchy), `mtime_secs`, `usn` | `common` (protobuf: UI flags, today's counts), `kind` (protobuf oneof: normal, with the description, vs. filtered params) | Replaces `col.decks[id]`. |
 | `deck_config` | `id`, `name`, `mtime_secs`, `usn` | `config` (protobuf) | Replaces `col.dconf[id]`. New/review/lapse steps, timer, and — on collections that have used FSRS — the fitted parameter array and desired retention live here. |
 | `config` | `key` (PK, text), `usn`, `val` (blob) | — | Replaces `col.conf`'s JSON, one row per setting, migrated incrementally rather than all at once. |
 | `tags` | `tag` (PK, text), `usn` | — | Replaces `col.tags`'s JSON registry. |
@@ -233,10 +231,8 @@ unverified against a real schema-18 file.
 Notes carried over from `apkg-format.md`, restated here because they're schema-shape facts
 rather than import-semantics ones:
 
-- `COLLATE unicase` is declared on schema-18 name columns. `better-sqlite3` (the old
-  TypeScript reader's driver) couldn't register that collation, so any query relying on it
-  (`ORDER BY name`) failed. Whether `modernc.org/sqlite` (the Go reader's driver,
-  architecture.md §4) can is unchecked — order by integer id instead until verified.
+- `COLLATE unicase` is declared on schema-18 name columns, so a driver has to register that collation
+  before any query on those tables; `modernc.org/sqlite` can.
 - `col.models`/`col.decks` still exist as columns on schema 18 but are emptied, not dropped —
   a reader that only checks "does this parse" sees an empty collection, not an error.
 
@@ -248,7 +244,6 @@ From `apkg-format.md`'s verified-export section (schema 11, legacy container, v5
 ~2025-04): the `col.models`/`col.decks` JSON shapes above, `notes.flds` splitting cleanly on
 `\x1f` into exactly the note type's field count, `notes.tags` space-surrounded parsing,
 `notes.id` as epoch ms, `cards.due` as a new-card position, and reading twice producing an
-identical result. Everything tagged ❓ in this file — all of schema 18, `graves`, `revlog.type`
-enum values, `cards.left`'s exact packing, deck-config JSON keys beyond the well-known ones —
-is not yet checked against a real file. Getting a schema-18 fixture remains the single
-highest-value gap (`apkg-format.md`).
+identical result. Schema 18's tables were confirmed later (#61, #346). Everything still tagged ❓ —
+`graves`, some `revlog.type` values, `cards.left`'s exact packing, deck-config JSON keys beyond the
+well-known ones — is not yet checked against a real file.

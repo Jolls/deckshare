@@ -374,47 +374,6 @@ func TestDecksTemplateRenders_Streak(t *testing.T) {
 	}
 }
 
-// setAside takes a card out of today's queue through one of the routes that can: "bury" and
-// "suspend" are the reviewer's, "suspend note" is the deck page's.
-func (e *statsEnv) setAside(c *http.Cookie, deckID, cardID, how string) {
-	e.t.Helper()
-	path, body, want := "/decks/"+deckID+"/cards/state", "cardId="+cardID+"&"+how+"=1", http.StatusOK
-	if how == "suspend note" {
-		var noteID string
-		if err := e.tx.QueryRow(e.ctx, `SELECT note_id FROM cards WHERE id = $1`, cardID).Scan(&noteID); err != nil {
-			e.t.Fatalf("lookup note: %v", err)
-		}
-		path, body, want = "/decks/"+deckID+"/notes/"+noteID+"/suspend-cards", "", http.StatusSeeOther
-	}
-	if w := doRequest(e.handler, "POST", path, body, c, "http://example.com"); w.Code != want {
-		e.t.Fatalf("%s status = %d: %s", how, w.Code, w.Body.String())
-	}
-}
-
-// Setting the last card aside leaves the deck at 0 left, which finishes it like an answer would --
-// but only once a card in it was answered today, and never earning "extra".
-func TestStudyGoals_SettingTheLastCardAsideFinishesTheDeck(t *testing.T) {
-	for _, how := range []string{"bury", "suspend", "suspend note"} {
-		t.Run(how, func(t *testing.T) {
-			e := newStatsEnv(t)
-			deckID, cards := e.deck("AsideDeck", 3)
-			untouched, untouchedCards := e.deck("UntouchedDeck", 1)
-			cookie, uid := e.user()
-			e.grant(deckID, uid, true)
-			e.grant(untouched, uid, true)
-
-			e.setAside(cookie, untouched, untouchedCards[0], how)
-			e.wantGoals(uid, "deck with no answers today", "")
-			gradeCard(t, e.handler, cookie, cards[0], 3, e.now)
-			e.setAside(cookie, deckID, cards[1], how)
-			e.wantGoals(uid, "one card still left", "")
-			e.setPreset(deckID, `{"new":{"perDay":0}}`) // today's answer is now past the limit
-			e.setAside(cookie, deckID, cards[2], how)
-			e.wantGoals(uid, "last card set aside", "06-15 true true false")
-		})
-	}
-}
-
 func TestSettingsPage_WarnsThatTimezoneChangesTheStreak(t *testing.T) {
 	e := newStatsEnv(t)
 	cookie, _ := e.user()

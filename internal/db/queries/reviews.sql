@@ -54,8 +54,8 @@ WHERE d.id = sqlc.arg(deck_id);
 -- key on (group_bit, sort_key, card_id).
 --
 -- "Never seen" means never answered, here and in every query below: no user_card_state row, or a row
--- still at state 0. Suspending, burying or flagging a card before its first answer inserts such a
--- row, and the card stays under the new-card rules (#338).
+-- still at state 0. Importing a new card that has a flag inserts such a row, and the card stays under
+-- the new-card rules (#338).
 -- name: ListDueCardsForStudy :many
 WITH scored AS (
     SELECT c.id                                        AS card_id,
@@ -79,8 +79,6 @@ WITH scored AS (
            t.name                                      AS template_name,
            t.qfmt                                      AS qfmt,
            t.afmt                                      AS afmt,
-           COALESCE(ucs.suspended, false)               AS suspended,
-           ucs.buried_until                            AS buried_until,
            CASE
                -- New-card gather order (#82) and the rev.order key (#116): both defined once, in
                -- migration 00026 (#219) -- the same functions rank the cap boundaries below, so
@@ -126,8 +124,6 @@ LEFT JOIN LATERAL (
     FROM cards c2
     JOIN user_card_state u2 ON u2.user_id = sqlc.arg(user_id) AND u2.card_id = c2.id
     WHERE c2.deck_id = sqlc.arg(deck_id) AND u2.state = 2
-      AND NOT u2.suspended
-      AND (u2.buried_until IS NULL OR u2.buried_until <= (sqlc.arg(study_day_start)::timestamptz)::date)
       AND u2.due <= sqlc.arg(now)::timestamptz + make_interval(mins => sqlc.arg(look_ahead_minutes)::int)
       AND (u2.last_review IS NULL OR u2.last_review < sqlc.arg(study_day_start)::timestamptz)
     ORDER BY cutoff_key, c2.id
@@ -147,9 +143,6 @@ LEFT JOIN LATERAL (
     LEFT JOIN user_card_state u2
            ON u2.user_id = sqlc.arg(user_id) AND u2.card_id = c2.id
     WHERE c2.deck_id = sqlc.arg(deck_id) AND COALESCE(u2.state, 0) = 0
-      -- Neither may a suspended or buried card occupy a rank (#338), for the same reason as below.
-      AND NOT COALESCE(u2.suspended, false)
-      AND (u2.buried_until IS NULL OR u2.buried_until <= (sqlc.arg(study_day_start)::timestamptz)::date)
       -- The release gate applies here too (#242), not just to the rows served below: this
       -- subquery ranks never-seen cards to find the allowance boundary, and a card the gate
       -- excludes must not occupy a rank -- otherwise a locked lesson sitting early in
@@ -159,13 +152,12 @@ LEFT JOIN LATERAL (
     OFFSET GREATEST(sqlc.arg(new_remaining)::int - 1, 0)
     LIMIT 1
 ) new_cutoff ON true
-WHERE NOT scored.suspended
-  AND (scored.buried_until IS NULL OR scored.buried_until <= (sqlc.arg(study_day_start)::timestamptz)::date)
+WHERE
   -- look_ahead_minutes (#154, decks.preset "due.lookAheadMinutes", default 0) widens the due
   -- cutoff past "now" by an explicit opt-in amount; the rev_cutoff subquery above must widen it
   -- identically, or the daily review cap's boundary would be computed over a different-sized
   -- eligible set than this filter admits.
-  AND (scored.unseen OR scored.due <= sqlc.arg(now)::timestamptz + make_interval(mins => sqlc.arg(look_ahead_minutes)::int))
+  (scored.unseen OR scored.due <= sqlc.arg(now)::timestamptz + make_interval(mins => sqlc.arg(look_ahead_minutes)::int))
   AND (scored.last_review IS NULL OR scored.last_review < sqlc.arg(study_day_start)::timestamptz)
   -- The release-day gate (#242, #238): a note assigned to a later class meeting is not eligible
   -- to be INTRODUCED yet. current_class_day is internal/review.ReleaseGateDay's value -- the
@@ -232,8 +224,6 @@ WITH scored AS (
            t.name                                      AS template_name,
            t.qfmt                                      AS qfmt,
            t.afmt                                      AS afmt,
-           ucs.suspended                                AS suspended,
-           ucs.buried_until                            AS buried_until,
            deckshare_rev_key(sqlc.arg(rev_order)::text, ucs.due, ucs.scheduled_days, c.id, sqlc.arg(hash_seed)::text) AS raw_key
     FROM cards c
     JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = sqlc.arg(user_id)
@@ -257,19 +247,16 @@ LEFT JOIN LATERAL (
     FROM cards c2
     JOIN user_card_state u2 ON u2.user_id = sqlc.arg(user_id) AND u2.card_id = c2.id
     WHERE c2.deck_id = sqlc.arg(deck_id) AND u2.state = 2
-      AND NOT u2.suspended
-      AND (u2.buried_until IS NULL OR u2.buried_until <= (sqlc.arg(study_day_start)::timestamptz)::date)
       AND u2.due <= sqlc.arg(now)::timestamptz + make_interval(mins => sqlc.arg(look_ahead_minutes)::int)
       AND (u2.last_review IS NULL OR u2.last_review < sqlc.arg(study_day_start)::timestamptz)
     ORDER BY cutoff_key, c2.id
     OFFSET GREATEST(sqlc.arg(rev_remaining)::int - 1, 0)
     LIMIT 1
 ) rev_cutoff ON true
-WHERE NOT scored.suspended
-  AND (scored.buried_until IS NULL OR scored.buried_until <= (sqlc.arg(study_day_start)::timestamptz)::date)
+WHERE
   -- look_ahead_minutes (#154): same widening and same reason as ListDueCardsForStudy's doc comment
   -- above -- this filter and its rev_cutoff subquery must agree on the cutoff.
-  AND scored.due <= sqlc.arg(now)::timestamptz + make_interval(mins => sqlc.arg(look_ahead_minutes)::int)
+  scored.due <= sqlc.arg(now)::timestamptz + make_interval(mins => sqlc.arg(look_ahead_minutes)::int)
   AND (scored.last_review IS NULL OR scored.last_review < sqlc.arg(study_day_start)::timestamptz)
   AND (scored.state IS DISTINCT FROM 2
        OR (sqlc.arg(rev_remaining)::int > 0
@@ -308,8 +295,6 @@ WITH scored AS (
     LEFT JOIN user_card_state ucs ON ucs.user_id = sqlc.arg(user_id) AND ucs.card_id = c.id
     WHERE c.deck_id = sqlc.arg(deck_id)
       AND COALESCE(ucs.state, 0) = 0
-      AND NOT COALESCE(ucs.suspended, false)
-      AND (ucs.buried_until IS NULL OR ucs.buried_until <= (sqlc.arg(study_day_start)::timestamptz)::date)
       -- The release gate (#242) -- every row here is never-seen by construction, so it applies
       -- unconditionally; see ListDueCardsForStudy's copy for the full reasoning.
       AND crd.release_day <= sqlc.arg(current_class_day)::int
@@ -384,7 +369,7 @@ WHERE rl.user_id = sqlc.arg(user_id)
 GROUP BY c.deck_id;
 
 -- Queue summary (New/Learning/Due) for one deck's study page (#80). Same eligibility filters as
--- ListDueCardsForStudy -- suspended, buried, due now or earlier, not already reviewed today, and
+-- ListDueCardsForStudy -- due now or earlier, not already reviewed today, and
 -- the release-day gate (#242) -- so the counts agree with what /decks/{id}/review actually
 -- serves. Gating the fetch without gating the counts would have a paced deck advertise "300 new"
 -- while serving 20, which is the #101/#106 divergence repeated. Learning folds together state 1
@@ -399,8 +384,6 @@ JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = sqlc.arg(user_id)
 JOIN card_release_days crd ON crd.card_id = c.id
 LEFT JOIN user_card_state ucs ON ucs.user_id = sqlc.arg(user_id) AND ucs.card_id = c.id
 WHERE c.deck_id = sqlc.arg(deck_id)
-  AND NOT COALESCE(ucs.suspended, false)
-  AND (ucs.buried_until IS NULL OR ucs.buried_until <= (sqlc.arg(study_day_start)::timestamptz)::date)
   AND (COALESCE(ucs.state, 0) = 0 OR ucs.due <= sqlc.arg(now)::timestamptz + make_interval(mins => sqlc.arg(look_ahead_minutes)::int))
   AND (ucs.last_review IS NULL OR ucs.last_review < sqlc.arg(study_day_start)::timestamptz)
   AND (COALESCE(ucs.state, 0) <> 0 OR crd.release_day <= sqlc.arg(current_class_day)::int);
@@ -421,8 +404,7 @@ WHERE c.deck_id = sqlc.arg(deck_id)
 -- Deliberately the same eligibility shape as CountQueueForDeck's new_count, one predicate
 -- inverted: never-introduced cards whose lesson is BEYOND the current class day rather than at or
 -- before it. The two together partition the deck's never-introduced cards, so a deck can never show
--- both "New: 0" and no unlock date while cards are still waiting. A suspended card is waiting on the
--- user, not the calendar, so it is left out; a buried one will be back, so it is not.
+-- both "New: 0" and no unlock date while cards are still waiting.
 -- name: NextLockedLesson :one
 SELECT crd.release_day AS next_lesson
 FROM cards c
@@ -432,7 +414,6 @@ JOIN card_release_days crd ON crd.card_id = c.id
 LEFT JOIN user_card_state ucs ON ucs.user_id = sqlc.arg(user_id) AND ucs.card_id = c.id
 WHERE c.deck_id = sqlc.arg(deck_id)
   AND COALESCE(ucs.state, 0) = 0
-  AND NOT COALESCE(ucs.suspended, false)
   AND crd.release_day > sqlc.arg(current_class_day)::int
 ORDER BY crd.release_day
 LIMIT 1;
@@ -468,9 +449,7 @@ JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = sqlc.arg(user_id)
 JOIN la ON la.deck_id = c.deck_id
 JOIN card_release_days crd ON crd.card_id = c.id
 LEFT JOIN user_card_state ucs ON ucs.user_id = sqlc.arg(user_id) AND ucs.card_id = c.id
-WHERE NOT COALESCE(ucs.suspended, false)
-  AND (ucs.buried_until IS NULL OR ucs.buried_until <= (sqlc.arg(study_day_start)::timestamptz)::date)
-  AND (COALESCE(ucs.state, 0) = 0 OR ucs.due <= sqlc.arg(now)::timestamptz + make_interval(mins => la.look_ahead_minutes))
+WHERE (COALESCE(ucs.state, 0) = 0 OR ucs.due <= sqlc.arg(now)::timestamptz + make_interval(mins => la.look_ahead_minutes))
   AND (ucs.last_review IS NULL OR ucs.last_review < sqlc.arg(study_day_start)::timestamptz)
   AND (COALESCE(ucs.state, 0) <> 0 OR crd.release_day <= la.current_class_day)
 GROUP BY c.deck_id;

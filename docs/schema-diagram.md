@@ -166,8 +166,6 @@ erDiagram
         int scheduled_days
         smallint learning_steps
         timestamptz last_review
-        bool suspended
-        date buried_until
         smallint flag
     }
 
@@ -349,8 +347,6 @@ erDiagram
         int scheduled_days
         smallint learning_steps
         timestamptz last_review
-        bool suspended
-        date buried_until
         smallint flag
     }
 

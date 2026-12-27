@@ -275,68 +275,6 @@ func TestListStudentProgressForDeck_DayBoundaryIsPerStudent(t *testing.T) {
 	}
 }
 
-// Learning must apply the same suspended/buried exclusions as Due (and CountQueueForDeck,
-// reviews.sql) -- otherwise a card suspended or buried on the student's own /decks/{id} queue
-// would still inflate this deck's Learning column.
-func TestListStudentProgressForDeck_LearningExcludesSuspendedAndBuried(t *testing.T) {
-	tx := beginTx(t)
-	ctx := context.Background()
-	handler, a := newTestHandler(t, tx, auth.Config{})
-	ownerCookie := loginCookie(t, tx, a, testEmail(), "correct-horse-battery")
-
-	deckPath := setupDeckAndNoteType(t, handler, ownerCookie)
-	deckID := strings.TrimPrefix(deckPath, "/decks/")
-	var noteTypeID string
-	if err := tx.QueryRow(ctx, `SELECT id FROM note_types WHERE name = 'Basic2'`).Scan(&noteTypeID); err != nil {
-		t.Fatalf("lookup note type: %v", err)
-	}
-	addNotes(t, handler, ownerCookie, deckPath, noteTypeID, 2)
-	cardIDs := lookupCardIDs(t, ctx, tx, deckID)
-	suspendedCard, buriedCard := cardIDs[0], cardIDs[1]
-
-	studentEmail := testEmail()
-	loginCookie(t, tx, a, studentEmail, "correct-horse-battery")
-	studentID := userID(t, ctx, tx, studentEmail)
-	if _, err := tx.Exec(ctx, `INSERT INTO deck_access (deck_id, user_id, can_view, can_study) VALUES ($1, $2, true, true)`,
-		deckID, studentID); err != nil {
-		t.Fatalf("grant access: %v", err)
-	}
-
-	fixedNow := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
-	if _, err := tx.Exec(ctx, `INSERT INTO user_card_state
-		(user_id, card_id, due, stability, difficulty, state, reps, suspended) VALUES ($1, $2, $3, 10, 5, 1, 1, true)`,
-		studentID, suspendedCard, fixedNow); err != nil {
-		t.Fatalf("seed suspended learning card: %v", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO user_card_state
-		(user_id, card_id, due, stability, difficulty, state, reps, buried_until) VALUES ($1, $2, $3, 10, 5, 1, 1, $4)`,
-		studentID, buriedCard, fixedNow, fixedNow.AddDate(0, 0, 1)); err != nil {
-		t.Fatalf("seed buried learning card: %v", err)
-	}
-
-	rows, err := db.New(tx).ListStudentProgressForDeck(ctx, db.ListStudentProgressForDeckParams{
-		DeckID: pgUUID(t, deckID), Now: pgtype.Timestamptz{Time: fixedNow, Valid: true},
-		LookAheadMinutes: 0, WindowDays: progressWindowDays,
-		LimitCount: progressPageSize, OffsetCount: 0,
-	})
-	if err != nil {
-		t.Fatalf("ListStudentProgressForDeck: %v", err)
-	}
-	var found bool
-	for _, r := range rows {
-		if r.UserID != pgUUID(t, studentID) {
-			continue
-		}
-		found = true
-		if r.LearningCount != 0 {
-			t.Errorf("LearningCount = %d, want 0 (both learning-state cards are suspended/buried)", r.LearningCount)
-		}
-	}
-	if !found {
-		t.Fatalf("student row not found in roster: %+v", rows)
-	}
-}
-
 // A card with 4 reviews, or 5 reviews from only 2 students, must not appear -- the ≥5-review/
 // ≥3-student floor exists so one bad night can't top the chart (§1.4, §4 of the plan).
 func TestListLapseHotspotsForDeck_Threshold(t *testing.T) {
@@ -513,8 +451,8 @@ func TestFoldStudentProgress_RecallIsMeanRetrievability(t *testing.T) {
 	t.Fatalf("student not in roster: %+v", students)
 }
 
-// A card set aside before its first answer has a state-0 row but has never been seen: it belongs in
-// New, not Seen, and must not pull Recall down (#338).
+// A new card imported with a flag has a state-0 row but has never been seen: it belongs in New,
+// not Seen, and must not pull Recall down (#338).
 func TestListStudentProgressForDeck_UnansweredRowIsNew(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
@@ -551,9 +489,9 @@ func TestListStudentProgressForDeck_UnansweredRowIsNew(t *testing.T) {
 	}
 
 	before := progress()
-	if _, err := f.tx.Exec(ctx, `INSERT INTO user_card_state (user_id, card_id, due, suspended) VALUES ($1, $2, $3, true)`,
+	if _, err := f.tx.Exec(ctx, `INSERT INTO user_card_state (user_id, card_id, due, flag) VALUES ($1, $2, $3, 1)`,
 		f.userID, cards[1], now); err != nil {
-		t.Fatalf("seed suspended unanswered card: %v", err)
+		t.Fatalf("seed flagged unanswered card: %v", err)
 	}
 	after := progress()
 	if after.Seen != 1 || after.New != 2 {

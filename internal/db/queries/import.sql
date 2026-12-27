@@ -77,7 +77,7 @@ VALUES ($1, $2, $3, $4, sqlc.narg(anki_id), sqlc.narg(import_due_position))
 ON CONFLICT (note_id, ordinal) DO UPDATE
 SET deck_id = EXCLUDED.deck_id, template_id = EXCLUDED.template_id, anki_id = EXCLUDED.anki_id,
     import_due_position = EXCLUDED.import_due_position
-RETURNING *;
+RETURNING id, (xmax = 0)::boolean AS created; -- xmax is 0 on a row this statement inserted
 
 -- What the user has already logged on the cards an import has reviews for. A review made in DeckShare has
 -- no anki_id, so InsertImportedReviewLog's dedup key would let the user's own export log it again.
@@ -112,9 +112,9 @@ ON CONFLICT (user_id, card_id, anki_id) DO NOTHING;
 -- name: SeedImportedUserCardState :execrows
 INSERT INTO user_card_state (user_id, card_id, due, stability, difficulty, state, reps, lapses,
                              elapsed_days, scheduled_days, learning_steps, last_review,
-                             suspended, flag)
+                             flag)
 VALUES (sqlc.arg(user_id), sqlc.arg(card_id), sqlc.arg(due), sqlc.arg(stability),
         sqlc.arg(difficulty), sqlc.arg(state), sqlc.arg(reps), sqlc.arg(lapses),
         sqlc.arg(elapsed_days), sqlc.arg(scheduled_days), sqlc.arg(learning_steps),
-        sqlc.narg(last_review), sqlc.arg(suspended), sqlc.arg(flag))
+        sqlc.narg(last_review), sqlc.arg(flag))
 ON CONFLICT (user_id, card_id) DO NOTHING;

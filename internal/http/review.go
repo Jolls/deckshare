@@ -224,7 +224,7 @@ func registerReviewRoutes(mux *http.ServeMux, store db.Beginner, pages, fragment
 		if !commitTx(w, r, tx) {
 			return
 		}
-		recordStudyGoals(r.Context(), store, user.ID, clock, appliedIDs(results), pgtype.UUID{})
+		recordStudyGoals(r.Context(), store, user.ID, clock, appliedIDs(results))
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

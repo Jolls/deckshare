@@ -10,13 +10,11 @@ JOIN deck_access da ON da.deck_id = d.id AND da.user_id = sqlc.arg(user_id) AND 
 ORDER BY split_part(d.name, '::', 1), d.owner_id, string_to_array(d.name, '::');
 
 -- name: GetDeckForUser :one
--- can_study added for #223's per-note suspend control (deck.html), gated independently of
--- can_edit_content -- a can_study-only viewer (a student on a shared deck) needs it too.
 -- The deck page's counts ride along (#220). other_progress_viewers is the disclosure line (#87
 -- §0.4): how many users other than the viewer hold can_view_progress, whether or not the viewer
 -- does. open_flags feeds the Flags nav badge, which deck.html gates on can_view_flags.
 SELECT d.*, da.can_edit_content, da.can_edit_settings, da.can_manage_access, da.can_view_progress,
-       da.can_view_flags, da.can_study,
+       da.can_view_flags,
        (SELECT count(*) FROM notes n WHERE n.deck_id = d.id) AS note_count,
        (SELECT count(*) FROM cards c WHERE c.deck_id = d.id) AS card_count,
        (SELECT count(*) FROM deck_access da2
