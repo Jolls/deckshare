@@ -18,13 +18,14 @@ contract for `POST /api/reviews/batch` is pinned down there in full and is not r
   server-rendered page and a plain HTML form, and forms only speak GET/POST — so non-idempotent
   actions get their own POST path rather than a method override: `POST /x/{id}/edit`,
   `POST /x/{id}/delete`.
-- **Auth**: every route requires a valid session unless marked **public**.
+- **Auth**: every route requires a valid, unlocked session unless marked **public** or **locked too**
+  ([#180](https://github.com/Jolls/deckshare/issues/180)).
 - **Every POST form names the account that opened it**, as `?u=<user id>` on its `action` or
   `formaction`; the reviewer's requests do too. `internal/http/account_guard.go` answers **409** with
   nothing written when a POST's `u` is not the signed-in account: a page for a browser form, JSON for
   a script (architecture.md §6, [#358](https://github.com/Jolls/deckshare/issues/358)). The forms that
   must work from a stale page leave it out: `/login`, `/signup`, `/reset-password`, `/logout`,
-  `/logout/all`, `/accounts/switch`, `/accounts/remove`.
+  `/logout/all`, `/accounts/switch`, `/accounts/remove`, `/lock`, `/lock/unlock`.
 - **Permission** lists the `deck_access` flag(s) the query layer must check (CLAUDE.md §9) —
   never a handler-level guard alone. `deck_access` grants seven independent booleans per
   `(user_id, deck_id)` — `can_view`, `can_study`, `can_edit_content`, `can_edit_settings`,
@@ -49,14 +50,17 @@ contract for `POST /api/reviews/batch` is pinned down there in full and is not r
 | POST | `/signup` | public | Create account, `argon2id`-hash password, start session (403 when `SIGNUP_MODE=closed`) |
 | GET | `/login` | public | Login form. Redirects to `/decks` when signed in, unless `?add=1` (#179), which adds an account to this browser |
 | POST | `/login` | public | Verify credentials, create session (cookie: hashed token, §12). With a live session cookie, the new session joins that browser's set (#179) |
-| POST | `/logout` | session | Sign the active account out. Switches to the browser's most recently used other account and redirects to `/decks`; with none, clears the cookie and redirects to `/login` |
-| POST | `/logout/all` | session | Sign every account out of this browser |
+| POST | `/logout` | session | Sign the active account out. Switches to the browser's most recently used unlocked account and redirects to `/decks`; with only locked ones left, that leads to the lock screen; with none, clears the cookie and redirects to `/login` |
+| POST | `/logout/all` | locked too | Sign every account out of this browser |
 | GET | `/accounts/menu` | session | htmx fragment: the accounts signed in on this browser. `no-store` |
-| POST | `/accounts/switch` | session | Body `user_id`. Switch account with no password, 303 to `/decks`. 403 if it has no live session in this browser's set, with no hint whether it exists |
+| POST | `/accounts/switch` | session | Body `user_id`. Switch account with no password, 303 to `/decks`. 403 if it is locked or has no live session in this browser's set, with no hint whether it exists |
 | POST | `/accounts/remove` | session | Body `user_id`. Sign one account out of this browser. Not signed in here is a no-op; the active account behaves as `POST /logout` |
+| POST | `/lock` | session | Lock every account signed in on this browser, 303 to `/lock` (#180) |
+| GET | `/lock` | locked too | The lock screen: name and password for each locked account, never the email. `no-store`. 303 to `/decks` if no account here is locked |
+| POST | `/lock/unlock` | locked too | Body `user_id`, `password`. Unlock that account alone and switch to it, 303 to `/decks`. One flat 401 for a wrong password, an account not in this browser and an expired session; 429 after 5 failed tries per account or 20 per IP in 15 minutes |
 | GET | `/reset-password` | public | Render the set-new-password form for a valid operator-issued token (#225). The token is never minted over HTTP — only by the operator CLI. Peeks, never consumes |
 | POST | `/reset-password` | public | Consume the one-time token, set the password, purge every session for the account, start a fresh one (same transaction as `POST /settings/password`) |
-| GET | `/` | public | Authed: redirects to `/decks` (step 5, #54); redirects to `/login` otherwise |
+| GET | `/` | session | Redirects to `/decks` (step 5, #54) |
 
 ---
 

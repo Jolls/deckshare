@@ -262,3 +262,86 @@ func TestRace_ResetThenPasswordChange(t *testing.T) {
 	wantErrs(t, err1, err2, ErrSessionEnded)
 	rs.wantLive(t, "the reset's token", reset, true)
 }
+
+// lock and unlock build one side of a race, like switchTo.
+func (rs raceSet) lock() func(*Service) error {
+	return func(s *Service) error { return s.Lock(context.Background(), rs.toks[0]) }
+}
+
+func (rs raceSet) unlock(u int, out *string) func(*Service) error {
+	return func(s *Service) (err error) {
+		*out, err = s.Unlock(context.Background(), "1.2.3.4", rs.toks[0], rs.users[u].ID, setPassword)
+		return err
+	}
+}
+
+func TestRace_LockThenSwitch(t *testing.T) {
+	rs := newRaceSet(t, 2)
+	var switched string
+	err1, err2 := race(t, rs.lock(), rs.switchTo(0, 1, &switched))
+	wantErrs(t, err1, err2, ErrNotInSet)
+	wantLocked(t, rs.s, "the acting account", rs.toks[0], true)
+	wantLocked(t, rs.s, "the account asked for", rs.toks[1], true)
+}
+
+func TestRace_SwitchThenLock(t *testing.T) {
+	rs := newRaceSet(t, 2)
+	var switched string
+	err1, err2 := race(t, rs.switchTo(0, 1, &switched), rs.lock())
+	wantErrs(t, err1, err2, nil)
+	wantLocked(t, rs.s, "the switch's session", switched, true)
+}
+
+func TestRace_LockThenLogout(t *testing.T) {
+	rs := newRaceSet(t, 2)
+	var tok string
+	err1, err2 := race(t, rs.lock(), func(s *Service) (err error) {
+		tok, err = s.Logout(context.Background(), rs.toks[0])
+		return err
+	})
+	wantErrs(t, err1, err2, nil)
+	wantLocked(t, rs.s, "the session the logout moved to", tok, true)
+}
+
+func TestRace_LockThenPasswordChange(t *testing.T) {
+	rs := newRaceSet(t, 1)
+	var changed string
+	err1, err2 := race(t, rs.lock(), rs.change(0, rs.toks[0], &changed))
+	wantErrs(t, err1, err2, ErrSessionEnded)
+}
+
+func TestRace_LockThenLogin(t *testing.T) {
+	rs := newRaceSet(t, 1)
+	v := newSetUser(t, rs.s)
+	deleteUserAfter(t, v)
+	var tok string
+	err1, err2 := race(t, rs.lock(), raceLogin(v.Email, rs.toks[0], &tok))
+	wantErrs(t, err1, err2, nil)
+	members, err := rs.s.SetMembers(context.Background(), tok)
+	if err != nil || len(members) != 2 {
+		t.Fatalf("members = %v, %v; want 2", members, err)
+	}
+	for _, m := range members {
+		if m.LockedAt.Valid == m.Active {
+			t.Errorf("active = %v, locked = %v; want only the account that logged in unlocked", m.Active, m.LockedAt.Valid)
+		}
+	}
+}
+
+func TestRace_PasswordChangeElsewhereThenUnlock(t *testing.T) {
+	rs := newRaceSet(t, 2)
+	lockRows(t, testPool(t), rs.toks...)
+	var changed, unlocked string
+	err1, err2 := race(t, rs.change(1, rs.elsewhere(t, 1), &changed), rs.unlock(1, &unlocked))
+	wantErrs(t, err1, err2, ErrInvalidCredentials)
+	rs.wantRows(t, 1)
+}
+
+func TestRace_UnlockThenPasswordChangeElsewhere(t *testing.T) {
+	rs := newRaceSet(t, 2)
+	lockRows(t, testPool(t), rs.toks...)
+	var unlocked, changed string
+	err1, err2 := race(t, rs.unlock(1, &unlocked), rs.change(1, rs.elsewhere(t, 1), &changed))
+	wantErrs(t, err1, err2, nil)
+	rs.wantLive(t, "the unlock's token", unlocked, false)
+}

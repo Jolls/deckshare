@@ -29,6 +29,8 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 			s.signupIP.Sweep()
 			s.changePassword.Sweep()
 			s.resetPassword.Sweep()
+			s.unlockIP.Sweep()
+			s.unlockAccount.Sweep()
 		}
 	}
 }

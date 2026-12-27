@@ -8,6 +8,12 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.45] - 2026-12-26
+
+### Added
+- Lock: suspends every account signed in on the browser until each one enters its password
+  ([#180](https://github.com/Jolls/deckshare/issues/180)).
+
 ## [0.3.44] - 2026-12-26
 
 ### Added

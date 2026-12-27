@@ -124,6 +124,7 @@ func newTestHandlerWithSlots(t *testing.T, tx pgx.Tx, cfg auth.Config, slots cha
 	registerStaticRoutes(mux)
 	registerAuthRoutes(mux, a, pages, nil)
 	registerAccountRoutes(mux, a, fragments)
+	registerLockRoutes(mux, a, pages, nil)
 	registerSettingsRoutes(mux, a, tx, pages, blobs)
 	registerDeckRoutes(mux, tx, pages, clock)
 	registerAccessRoutes(mux, tx, pages)

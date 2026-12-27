@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearSessionLock = `-- name: ClearSessionLock :exec
+UPDATE sessions SET locked_at = NULL WHERE id = $1
+`
+
+// Only for an account whose password was just checked.
+func (q *Queries) ClearSessionLock(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, clearSessionLock, id)
+	return err
+}
+
 const createSession = `-- name: CreateSession :exec
 INSERT INTO sessions (id, user_id, expires_at, set_id, created_at)
 VALUES ($1, $2, $3,
@@ -28,7 +38,7 @@ type CreateSessionParams struct {
 
 // A NULL set_id starts a new set. In an existing set this replaces the account's row, expired or not,
 // by updating it in place: a concurrent DELETE that is waiting for the row then deletes the new
-// session too, where a delete-and-insert would leave it behind.
+// session too, where a delete-and-insert would leave it behind. The account's lock stays (#180).
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
 	_, err := q.db.Exec(ctx, createSession,
 		arg.ID,
@@ -98,7 +108,7 @@ func (q *Queries) DeleteSetMember(ctx context.Context, arg DeleteSetMemberParams
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, user_id, expires_at, created_at, set_id FROM sessions WHERE id = $1
+SELECT id, user_id, expires_at, created_at, set_id, locked_at FROM sessions WHERE id = $1
 `
 
 func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
@@ -110,12 +120,13 @@ func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.SetID,
+		&i.LockedAt,
 	)
 	return i, err
 }
 
 const getSessionUser = `-- name: GetSessionUser :one
-SELECT u.id, u.email, u.password_hash, u.display_name, u.timezone, u.day_start_hour, u.created_at, u.avatar_sha256, u.color_scheme, u.last_seen_version, u.accent, u.weekends_off, s.expires_at
+SELECT u.id, u.email, u.password_hash, u.display_name, u.timezone, u.day_start_hour, u.created_at, u.avatar_sha256, u.color_scheme, u.last_seen_version, u.accent, u.weekends_off, s.expires_at, s.locked_at
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.id = $1 AND s.expires_at > now()
@@ -124,6 +135,7 @@ WHERE s.id = $1 AND s.expires_at > now()
 type GetSessionUserRow struct {
 	User      User
 	ExpiresAt pgtype.Timestamptz
+	LockedAt  pgtype.Timestamptz
 }
 
 func (q *Queries) GetSessionUser(ctx context.Context, id string) (GetSessionUserRow, error) {
@@ -143,12 +155,35 @@ func (q *Queries) GetSessionUser(ctx context.Context, id string) (GetSessionUser
 		&i.User.Accent,
 		&i.User.WeekendsOff,
 		&i.ExpiresAt,
+		&i.LockedAt,
 	)
 	return i, err
 }
 
+const getSetMemberPasswordHash = `-- name: GetSetMemberPasswordHash :one
+SELECT u.password_hash
+FROM sessions s
+JOIN users u ON u.id = s.user_id
+WHERE s.user_id = $1
+  AND s.expires_at > now()
+  AND s.set_id = (SELECT a.set_id FROM sessions a WHERE a.id = $2 AND a.expires_at > now())
+`
+
+type GetSetMemberPasswordHashParams struct {
+	UserID  pgtype.UUID
+	TokenID string
+}
+
+// The password hash of an account in the token's set, locked or not. No rows if it isn't live there.
+func (q *Queries) GetSetMemberPasswordHash(ctx context.Context, arg GetSetMemberPasswordHashParams) (string, error) {
+	row := q.db.QueryRow(ctx, getSetMemberPasswordHash, arg.UserID, arg.TokenID)
+	var password_hash string
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
 const listSetMembers = `-- name: ListSetMembers :many
-SELECT u.id, u.display_name, u.email, (s.id = $1)::bool AS active
+SELECT u.id, u.display_name, u.email, (s.id = $1)::bool AS active, s.locked_at
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.set_id = (SELECT a.set_id FROM sessions a WHERE a.id = $1 AND a.expires_at > now())
@@ -161,6 +196,7 @@ type ListSetMembersRow struct {
 	DisplayName string
 	Email       string
 	Active      bool
+	LockedAt    pgtype.Timestamptz
 }
 
 func (q *Queries) ListSetMembers(ctx context.Context, tokenID string) ([]ListSetMembersRow, error) {
@@ -177,6 +213,7 @@ func (q *Queries) ListSetMembers(ctx context.Context, tokenID string) ([]ListSet
 			&i.DisplayName,
 			&i.Email,
 			&i.Active,
+			&i.LockedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -189,7 +226,7 @@ func (q *Queries) ListSetMembers(ctx context.Context, tokenID string) ([]ListSet
 }
 
 const lockSessionSet = `-- name: LockSessionSet :many
-SELECT s.id, s.user_id, s.expires_at, s.created_at, s.set_id FROM sessions s
+SELECT s.id, s.user_id, s.expires_at, s.created_at, s.set_id, s.locked_at FROM sessions s
 WHERE s.set_id = (SELECT a.set_id FROM sessions a WHERE a.id = $1 AND a.expires_at > now())
   AND s.expires_at > now()
 ORDER BY s.user_id
@@ -213,6 +250,7 @@ func (q *Queries) LockSessionSet(ctx context.Context, tokenID string) ([]Session
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.SetID,
+			&i.LockedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -225,7 +263,7 @@ func (q *Queries) LockSessionSet(ctx context.Context, tokenID string) ([]Session
 }
 
 const renewSession = `-- name: RenewSession :exec
-UPDATE sessions SET expires_at = $2 WHERE id = $1
+UPDATE sessions SET expires_at = $2 WHERE id = $1 AND locked_at IS NULL
 `
 
 type RenewSessionParams struct {
@@ -238,6 +276,22 @@ func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) erro
 	return err
 }
 
+const replaceLockedSessionID = `-- name: ReplaceLockedSessionID :exec
+UPDATE sessions SET id = $1, locked_at = clock_timestamp() WHERE id = $2
+`
+
+type ReplaceLockedSessionIDParams struct {
+	NewID string
+	ID    string
+}
+
+// Gives a locked session a new token and keeps it locked, with the same expiry. The new locked_at makes it a
+// new lock for the browser's other tabs (lock.js).
+func (q *Queries) ReplaceLockedSessionID(ctx context.Context, arg ReplaceLockedSessionIDParams) error {
+	_, err := q.db.Exec(ctx, replaceLockedSessionID, arg.NewID, arg.ID)
+	return err
+}
+
 const rotateSessionSet = `-- name: RotateSessionSet :exec
 UPDATE sessions SET id = gen_random_uuid()::text WHERE set_id = $1
 `
@@ -246,5 +300,14 @@ UPDATE sessions SET id = gen_random_uuid()::text WHERE set_id = $1
 // hex digest, so no token can match the new ids.
 func (q *Queries) RotateSessionSet(ctx context.Context, setID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, rotateSessionSet, setID)
+	return err
+}
+
+const setSessionSetLocked = `-- name: SetSessionSetLocked :exec
+UPDATE sessions SET locked_at = clock_timestamp() WHERE set_id = $1
+`
+
+func (q *Queries) SetSessionSetLocked(ctx context.Context, setID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, setSessionSetLocked, setID)
 	return err
 }

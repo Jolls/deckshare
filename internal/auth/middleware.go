@@ -23,6 +23,15 @@ func UserFromContext(ctx context.Context) (db.User, bool) {
 	return u, ok
 }
 
+type lockedKey struct{}
+
+// Locked reports whether the request carries a live session that is locked (#180). UserFromContext is false
+// for one, so every handler treats it as signed out.
+func Locked(ctx context.Context) bool {
+	locked, _ := ctx.Value(lockedKey{}).(bool)
+	return locked
+}
+
 // Middleware enforces the Origin check on state-changing requests and populates the session for
 // every request. Wrapping is central and unconditional (architecture.md §12) -- a new route
 // cannot ship without it.
@@ -54,6 +63,12 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
+		if row.LockedAt.Valid {
+			// No user, and no renewal: after it expires, the account needs a full login.
+			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, lockedKey{}, true)))
+			return
+		}
+
 		ctx = context.WithValue(ctx, ctxKey{}, row.User)
 
 		// Only on a GET: the answer to a slow upload could arrive after a switch in another tab and put
@@ -82,10 +97,28 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 
 // RequireUser rejects unauthenticated requests with a 303 to /login. This is a form-based HTML
 // app, not a JSON API, so every route wrapped in RequireUser -- GET or POST alike -- sends an
-// unauthenticated caller to the login page rather than a bare 401.
+// unauthenticated caller to the login page rather than a bare 401. A locked session goes to the lock
+// screen instead (#180).
 func RequireUser(next http.Handler) http.Handler {
+	return RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := UserFromContext(r.Context()); ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("HX-Request") != "" {
+			// htmx would follow a redirect and put the lock screen inside this page.
+			w.Header().Set("HX-Redirect", "/lock")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		http.Redirect(w, r, "/lock", http.StatusSeeOther)
+	}))
+}
+
+// RequireSession is RequireUser for the routes that also work while the browser is locked.
+func RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := UserFromContext(r.Context()); !ok {
+		if _, ok := UserFromContext(r.Context()); !ok && !Locked(r.Context()) {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}

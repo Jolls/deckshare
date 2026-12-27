@@ -14,10 +14,10 @@ export const emailOf = (account: 'owner' | 'learner') => readFileSync(emailFile(
 export const PASSWORD = 'correct-horse-battery-staple';
 export const throwawayEmail = () => `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
 
-export async function signUp(page: Page, email: string) {
+export async function signUp(page: Page, email: string, name = 'E2E Reviewer') {
   await page.goto('/signup');
   await page.fill('#email', email);
-  await page.fill('#display_name', 'E2E Reviewer');
+  await page.fill('#display_name', name);
   await page.fill('#password', PASSWORD);
   await page.getByRole('button', { name: 'Sign up' }).click();
   await expect(page).toHaveURL(/\/decks$/);

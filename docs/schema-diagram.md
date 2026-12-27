@@ -66,6 +66,7 @@ erDiagram
         uuid set_id "one browser's accounts; UNIQUE (set_id, user_id)"
         timestamptz expires_at
         timestamptz created_at
+        timestamptz locked_at "NULL = unlocked"
     }
 
     PASSWORD_RESET_TOKENS {
@@ -482,6 +483,7 @@ erDiagram
         uuid set_id "one browser's accounts; UNIQUE (set_id, user_id)"
         timestamptz expires_at
         timestamptz created_at
+        timestamptz locked_at "NULL = unlocked"
     }
 
     PASSWORD_RESET_TOKENS {

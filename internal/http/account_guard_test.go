@@ -43,6 +43,7 @@ func asBrowser(handler http.Handler) http.Handler {
 // say which one that was.
 var accountRoutes = []string{
 	"/login", "/signup", "/reset-password", "/logout", "/logout/all", "/accounts/switch", "/accounts/remove",
+	"/lock", "/lock/unlock",
 }
 
 var (
@@ -253,7 +254,10 @@ func TestStaleForm_AccountRoutesStillWork(t *testing.T) {
 	tx := beginTx(t)
 	handler, a := newTestHandler(t, tx, auth.Config{})
 	first, second := newAccount(t, tx, a, "First"), newAccount(t, tx, a, "Second")
+	third := newAccount(t, tx, a, "Third")
 	sameBrowser(t, tx, first, second)
+	sameBrowser(t, tx, first, third)
+	lockAccounts(t, tx, third)
 	reset := mintResetLink(t, tx, a)
 
 	covered := map[string]bool{}
@@ -265,6 +269,8 @@ func TestStaleForm_AccountRoutesStillWork(t *testing.T) {
 		{"/accounts/menu", "/accounts/remove", userForm(first.id), "/decks", first.cookie},
 		{"/accounts/menu", "/logout", "", "/decks", first.cookie},
 		{"/accounts/menu", "/logout/all", "", "/login", first.cookie},
+		{"/accounts/menu", "/lock", "", "/lock", first.cookie},
+		{"/lock", "/lock/unlock", unlockForm(third.id, testPassword), "/decks", first.cookie},
 		{"/login?add=1", "/login", loginBody(first.email, testPassword), "/decks", first.cookie},
 		{"/signup", "/signup", loginBody(testEmail(), testPassword) + "&display_name=New", "/decks", nil},
 		{"/reset-password?token=" + reset, "/reset-password", resetBody(reset, "another-long-one", "another-long-one"), "/decks", nil},

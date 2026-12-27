@@ -64,7 +64,7 @@ func registerAccountRoutes(mux *http.ServeMux, a *auth.Service, fragments map[st
 		logout(w, r, a)
 	})))
 
-	mux.Handle("POST /logout/all", auth.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /logout/all", auth.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := a.LogoutSet(r.Context(), sessionToken(r)); err != nil {
 			serverError(w, r, err)
 			return
@@ -75,7 +75,8 @@ func registerAccountRoutes(mux *http.ServeMux, a *auth.Service, fragments map[st
 }
 
 // logout signs the active account out. The browser moves to its most recently used other account, or
-// to the login page if there is none.
+// to the login page if there is none. If only locked accounts are left, /decks sends it on to the lock
+// screen.
 func logout(w http.ResponseWriter, r *http.Request, a *auth.Service) {
 	token, err := a.Logout(r.Context(), sessionToken(r))
 	if err != nil {

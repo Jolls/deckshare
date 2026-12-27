@@ -49,6 +49,15 @@ func (l *limiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 	return true, 0
 }
 
+// Refund takes back one Allow, for an attempt that turned out not to count.
+func (l *limiter) Refund(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b := l.seen[key]; b != nil && b.count > 0 {
+		b.count--
+	}
+}
+
 // Sweep deletes buckets whose window has already elapsed, bounding memory.
 func (l *limiter) Sweep() {
 	l.mu.Lock()

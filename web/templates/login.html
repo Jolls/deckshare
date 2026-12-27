@@ -14,6 +14,8 @@
 {{if .Add}}
 <p>You can then switch between your accounts from the menu at the top of the page, without a password.</p>
 <p><a href="/decks">Cancel</a></p>
+{{else if .Locked}}
+<p><a href="/lock">Back to the lock screen</a></p>
 {{else}}
 <p><a href="/signup">Need an account? Sign up</a></p>
 {{end}}

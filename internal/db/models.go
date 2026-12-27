@@ -140,6 +140,7 @@ type Session struct {
 	ExpiresAt pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
 	SetID     pgtype.UUID
+	LockedAt  pgtype.Timestamptz
 }
 
 type StudyDayGoal struct {
