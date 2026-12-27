@@ -78,3 +78,20 @@ func TestLayout_AccountMenu(t *testing.T) {
 		}
 	}
 }
+
+// Signed-in pages leave when the browser is locked; signed-out ones have nothing to hide (#180).
+func TestLayout_LockScript(t *testing.T) {
+	pages, err := parseTemplates()
+	if err != nil {
+		t.Fatalf("parseTemplates: %v", err)
+	}
+	for page, data := range map[string]map[string]any{"not_found": {"User": db.User{DisplayName: "Ada"}}, "login": {}} {
+		var buf bytes.Buffer
+		if err := pages[page].ExecuteTemplate(&buf, "layout", data); err != nil {
+			t.Fatalf("execute %s: %v", page, err)
+		}
+		if got, want := strings.Contains(buf.String(), `src="/static/lock.js`), data["User"] != nil; got != want {
+			t.Errorf("%s: has lock.js = %v, want %v", page, got, want)
+		}
+	}
+}

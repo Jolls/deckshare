@@ -65,7 +65,7 @@ func registerAuthRoutes(mux *http.ServeMux, a *auth.Service, pages map[string]*t
 			http.Redirect(w, r, "/decks", http.StatusSeeOther)
 			return
 		}
-		render(w, pages["login"], http.StatusOK, map[string]any{"Add": signedIn})
+		render(w, pages["login"], http.StatusOK, map[string]any{"Add": signedIn, "Locked": auth.Locked(r.Context())})
 	})
 
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +92,8 @@ func registerAuthRoutes(mux *http.ServeMux, a *auth.Service, pages map[string]*t
 				w.Header().Set("Retry-After", retryAfter)
 			}
 			_, signedIn := auth.UserFromContext(r.Context())
-			render(w, pages["login"], status, map[string]any{"Email": email, "Error": msg, "Add": signedIn})
+			render(w, pages["login"], status, map[string]any{
+				"Email": email, "Error": msg, "Add": signedIn, "Locked": auth.Locked(r.Context())})
 			return
 		}
 
@@ -155,11 +156,5 @@ func registerAuthRoutes(mux *http.ServeMux, a *auth.Service, pages map[string]*t
 		http.Redirect(w, r, "/decks", http.StatusSeeOther)
 	})
 
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := auth.UserFromContext(r.Context()); !ok {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
-			return
-		}
-		http.Redirect(w, r, "/decks", http.StatusSeeOther)
-	})
+	mux.Handle("GET /{$}", auth.RequireUser(http.RedirectHandler("/decks", http.StatusSeeOther)))
 }

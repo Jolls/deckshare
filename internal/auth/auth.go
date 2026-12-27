@@ -42,6 +42,11 @@ const (
 
 	resetPasswordIPLimit  = 10
 	resetPasswordIPWindow = 15 * time.Minute
+
+	unlockIPLimit       = 20
+	unlockIPWindow      = 15 * time.Minute
+	unlockAccountLimit  = 5
+	unlockAccountWindow = 15 * time.Minute
 )
 
 var (
@@ -97,6 +102,8 @@ type Service struct {
 	signupIP       *limiter
 	changePassword *limiter
 	resetPassword  *limiter
+	unlockIP       *limiter
+	unlockAccount  *limiter
 }
 
 // New builds the service over any Beginner -- a *pgxpool.Pool in production, a pgx.Tx in tests
@@ -136,6 +143,8 @@ func New(dbtx db.Beginner, cfg Config) (*Service, error) {
 		signupIP:       newLimiter(signupIPLimit, signupIPWindow),
 		changePassword: newLimiter(changePasswordLimit, changePasswordWindow),
 		resetPassword:  newLimiter(resetPasswordIPLimit, resetPasswordIPWindow),
+		unlockIP:       newLimiter(unlockIPLimit, unlockIPWindow),
+		unlockAccount:  newLimiter(unlockAccountLimit, unlockAccountWindow),
 	}, nil
 }
 
@@ -268,33 +277,54 @@ func (s *Service) Login(ctx context.Context, ip, email, password, currentToken s
 	var token string
 	err = pgx.BeginFunc(ctx, s.beginner, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		// The password was checked outside this transaction: a change that landed since has
-		// already purged the account's sessions, so this must not add one back.
-		hash, err := q.LockUserPasswordHash(ctx, user.ID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("lock user: %w", err)
-		}
-		if hash != user.PasswordHash {
-			return ErrInvalidCredentials
+		if err := lockCheckedUser(ctx, q, user.ID, user.PasswordHash); err != nil {
+			return err
 		}
 		set, err := lockSet(ctx, q, currentToken)
 		if err != nil {
 			return err
 		}
-		var setID pgtype.UUID
-		if set != nil {
-			setID = set[0].SetID
-			if err := q.RotateSessionSet(ctx, setID); err != nil {
-				return fmt.Errorf("rotate session set: %w", err)
-			}
+		if set == nil {
+			token, err = createSession(ctx, q, user.ID, pgtype.UUID{})
+			return err
 		}
-		token, err = createSession(ctx, q, user.ID, setID)
+		token, err = joinSet(ctx, q, user.ID, set[0].SetID)
 		return err
 	})
 	if err != nil {
 		return db.User{}, "", err
 	}
 	return user, token, nil
+}
+
+// lockCheckedUser locks the account whose password was compared with checkedHash. That happened outside this
+// transaction: a password change that landed since has already purged the account's sessions, so nothing may
+// add one back.
+func lockCheckedUser(ctx context.Context, q *db.Queries, userID pgtype.UUID, checkedHash string) error {
+	hash, err := q.LockUserPasswordHash(ctx, userID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("lock user: %w", err)
+	}
+	if hash != checkedHash {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+// joinSet signs an account whose password was just checked in to an existing set, unlocked, and returns its
+// token. Every token issued for the set before now stops working: a copied cookie must not reach the account.
+func joinSet(ctx context.Context, q *db.Queries, userID, setID pgtype.UUID) (string, error) {
+	if err := q.RotateSessionSet(ctx, setID); err != nil {
+		return "", fmt.Errorf("rotate session set: %w", err)
+	}
+	token, err := createSession(ctx, q, userID, setID)
+	if err != nil {
+		return "", err
+	}
+	if err := q.ClearSessionLock(ctx, hashToken(token)); err != nil {
+		return "", fmt.Errorf("clear session lock: %w", err)
+	}
+	return token, nil
 }
 
 // createSession stores a new session for userID in the session set setID, or in a new set if setID is
@@ -315,6 +345,18 @@ func createSession(ctx context.Context, q *db.Queries, userID, setID pgtype.UUID
 	})
 	if err != nil {
 		return "", fmt.Errorf("create session: %w", err)
+	}
+	return token, nil
+}
+
+// replaceLockedToken gives the locked session id a new token. It stays locked and expires as before.
+func replaceLockedToken(ctx context.Context, q *db.Queries, id string) (string, error) {
+	token, err := newToken()
+	if err != nil {
+		return "", fmt.Errorf("generate session token: %w", err)
+	}
+	if err := q.ReplaceLockedSessionID(ctx, db.ReplaceLockedSessionIDParams{NewID: hashToken(token), ID: id}); err != nil {
+		return "", fmt.Errorf("replace session id: %w", err)
 	}
 	return token, nil
 }
@@ -453,12 +495,12 @@ func (s *Service) ChangePassword(ctx context.Context, userID pgtype.UUID, curren
 	}); err != nil {
 		return "", fmt.Errorf("update user password: %w", err)
 	}
-	set, err := lockSet(ctx, qtx, currentToken)
+	set, err := lockActiveSet(ctx, qtx, currentToken)
 	if err != nil {
 		return "", err
 	}
 	if set == nil {
-		// Signed out since the request arrived, e.g. by a password reset or this form's first submit.
+		// Signed out or locked since the request arrived, e.g. by a password reset or this form's first submit.
 		return "", ErrSessionEnded
 	}
 	// Every session for this account dies with the old password, the acting browser's included;

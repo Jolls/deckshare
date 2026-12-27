@@ -2,6 +2,8 @@
 <html lang="en"{{with .User}}{{if eq .ColorScheme "light" "dark"}} data-theme="{{.ColorScheme}}"{{end}}{{if and .Accent (ne .Accent "azure")}} data-accent="{{.Accent}}"{{end}}{{end}}>
 <head>
     <meta charset="utf-8">
+    {{- /* Before the stylesheets, which it would otherwise wait for: it takes away a page from before a lock. */}}
+    {{if .User}}<script src="/static/lock.js?v={{appVersion}}"></script>{{end}}
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>DeckShare</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">

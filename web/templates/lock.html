@@ -1,0 +1,26 @@
+{{define "content"}}
+{{with .Lock}}<script src="/static/lock.js?v={{appVersion}}" data-lock="{{.}}"></script>{{end}}
+<h1>{{if .Lock}}DeckShare is locked{{else}}Unlock an account{{end}}</h1>
+<p>Choose your name and enter your password.</p>
+{{template "errorMsg" .Error}}
+<div class="lock-tiles" x-data="{ open: '{{.Open}}' }">
+{{range .Tiles}}
+<section>
+    <button type="button" class="outline" aria-controls="unlock-{{.ID}}" x-bind:aria-expanded="open === '{{.ID}}'"
+        @click="open = '{{.ID}}'; $nextTick(() => document.getElementById('password-{{.ID}}').focus())">
+        <span class="lock-initials" aria-hidden="true">{{.Initials}}</span> {{.Name}}
+    </button>
+    <form id="unlock-{{.ID}}" method="post" action="/lock/unlock" data-submit-once x-show="open === '{{.ID}}'">
+        <input type="hidden" name="user_id" value="{{.ID}}">
+        <label for="password-{{.ID}}">Password for {{.Name}}</label>
+        <input type="password" id="password-{{.ID}}" name="password" autocomplete="current-password" required{{if eq .ID $.Open}} autofocus{{end}}>
+        <button type="submit">Unlock</button>
+    </form>
+</section>
+{{end}}
+</div>
+<script src="/static/submit_once.js" defer></script>
+<p><a href="/login?add=1">Log in as someone else</a></p>
+<form method="post" action="/logout/all"><button type="submit" class="outline btn-sm">Log out of all accounts</button></form>
+{{if not .Lock}}<p><a href="/decks">Cancel</a></p>{{end}}
+{{end}}

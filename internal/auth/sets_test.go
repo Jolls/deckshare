@@ -87,11 +87,7 @@ func actingUser(t *testing.T, s *Service, token string) pgtype.UUID {
 
 func setOf(t *testing.T, s *Service, token string) pgtype.UUID {
 	t.Helper()
-	sess, err := s.q.GetSession(context.Background(), hashToken(token))
-	if err != nil {
-		t.Fatalf("GetSession: %v", err)
-	}
-	return sess.SetID
+	return session(t, s, token).SetID
 }
 
 func memberIDs(t *testing.T, s *Service, token string) []pgtype.UUID {
@@ -268,22 +264,13 @@ func TestSwitchUser_Refuses(t *testing.T) {
 			s := newTestService(t, tx)
 			ts := newTestSet(t, s, 2)
 			token, target := tt.arrange(t, tx, ts)
-			snapshot := func() (rows string) {
-				t.Helper()
-				if err := tx.QueryRow(context.Background(),
-					`SELECT string_agg(s::text, E'\n' ORDER BY s.id) FROM sessions s WHERE s.set_id = $1 OR s.user_id = $2`,
-					ts.id, target).Scan(&rows); err != nil {
-					t.Fatalf("snapshot: %v", err)
-				}
-				return rows
-			}
-			before := snapshot()
+			before := setRows(t, tx, ts.id, target)
 
 			tok, err := s.SwitchUser(context.Background(), token, target)
 			if !errors.Is(err, ErrNotInSet) || tok != "" {
 				t.Errorf("SwitchUser = %q, %v; want no token and ErrNotInSet", tok, err)
 			}
-			if after := snapshot(); after != before {
+			if after := setRows(t, tx, ts.id, target); after != before {
 				t.Errorf("sessions changed:\n%s\nwant\n%s", after, before)
 			}
 		})

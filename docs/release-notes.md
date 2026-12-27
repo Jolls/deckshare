@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.44] - 2026-12-26
+## [0.3.45] - 2026-12-26
 
 ### New features
 - Other clozes marked: On the answer side of a cloze card, the words tested by the note's other
@@ -43,9 +43,10 @@ continue on indented lines). The section's version must also appear in `CHANGELO
   shared deck has the same name as one of yours, it gets a number, like Spanish (2).
 - Note preview: Editing a note now shows its preview, images included, as soon as the page opens.
 - Switch accounts: Sign in to more than one account in the same browser and switch between them from
-  your name at the top of the page, with no password. There is no lock yet, so anyone using that
-  browser can open any account signed in on it. Use Log out of all accounts when you leave a shared
-  computer.
+  your name at the top of the page, with no password. Lock your browser when you step away.
+- Lock: Choose Lock from the menu under your name to lock every account signed in on the browser. To
+  come back, click your name and enter your password. Other open tabs go to the lock screen too, and
+  text you haven't saved in them is lost.
 - Release notes: This page, and a bar that appears after an update.
 - Password reset links: An admin can generate a one-time link if you forget your password.
 - No suspending or burying: Every card in a deck comes up in study, including any you had suspended or

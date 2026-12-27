@@ -855,6 +855,16 @@ Unresolved. Do not silently pick one — surface it.
     token copied earlier stops working. The middleware renews the cookie only on a GET and never clears
     it: a late answer must not undo a switch made in another tab. Transactions lock in one order: `password_reset_tokens`,
     `users`, the acting set's rows by `user_id`, then the account's other sessions.
+  - **Lock (#180).** `sessions.locked_at` is set on every account in the browser at once and cleared one
+    at a time, by that account's password. The middleware puts no user in the context for a locked session
+    and does not renew it, so it counts as signed out everywhere except the lock screen, unlocking and
+    "Log out of all accounts" (`RequireSession`). Only `Login` and `Unlock` clear a lock, after
+    checking the password, and both end every older token of the set: someone who logged in on a locked
+    browser and copied their cookie must not reach an account unlocked there later. `lock.js` moves other tabs away and keeps Back from showing earlier
+    pages; it knows a lock by its `locked_at`, which logging out to a locked account renews. That is a script and not `no-store`, which would lose what was typed in a form on Back (#358). A
+    study window still on screen when another window locks the browser loses the grade it holds for Undo:
+    decided, so that every tab leaves at once. The lock protects against someone at the keyboard; it is
+    not encryption.
 - ~~**Go argon2id package.**~~ Settled (2026-08-11): `alexedwards/argon2id` — a thin wrapper
   over `golang.org/x/crypto/argon2` (itself the lower-level option, also considered) that
   enforces the argon2id variant and a cryptographically-secure salt, with sensible parameter

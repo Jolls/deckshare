@@ -179,3 +179,19 @@ func TestRequireUser_NoSessionPOST(t *testing.T) {
 		t.Errorf("Location = %q, want /login", loc)
 	}
 }
+
+// Today's behaviour, not a wish: htmx follows the redirect and puts the login page inside the fragment.
+// A locked session is answered differently (#180).
+func TestRequireUser_NoSessionHTMX(t *testing.T) {
+	handler := RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("handler should not be called")
+	}))
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	r.Header.Set("HX-Request", "true")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" || w.Header().Get("HX-Redirect") != "" {
+		t.Errorf("= %d to %q, HX-Redirect %q; want 303 to /login alone", w.Code, w.Header().Get("Location"), w.Header().Get("HX-Redirect"))
+	}
+}

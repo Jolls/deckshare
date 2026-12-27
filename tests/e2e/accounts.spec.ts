@@ -43,7 +43,7 @@ test('switch between two accounts from the menu, then log one out', async ({ pag
   await expect(menu).not.toContainText(emailOf('owner'));
 });
 
-test('a reviewer left open across a switch refuses a report and keeps its text', async ({ page, context }) => {
+test('a reviewer left open across a switch refuses a report, keeps its text and takes no cards', async ({ page, context }) => {
   await page.goto('/login');
   await logIn(page, emailOf('owner'));
   await addLearner(page);
@@ -66,6 +66,11 @@ test('a reviewer left open across a switch refuses a report and keeps its text',
   await expect(page.locator('#review-error')).toContainText('different account');
   await expect(stage.locator('[data-flag-comment]')).toBeVisible();
   await expect(stage.locator('[data-flag-comment]')).toHaveValue('Typo in the question');
+
+  const refill = page.waitForResponse(r => r.url().includes('/api/reviews/next'));
+  await page.evaluate(() => document.body.dispatchEvent(new CustomEvent('refill-needed')));
+  expect((await refill).status()).toBe(409);
+  await expect(page.locator('#review-error')).toContainText('no more cards were loaded');
 });
 
 test('a second click on Log in is ignored', async ({ page }) => {
@@ -93,22 +98,54 @@ test('a second click on Log in is ignored', async ({ page }) => {
   await expect(page.locator('#account-menu')).toContainText(emailOf('owner'));
 });
 
-test('a reviewer left open across a switch takes no cards for the other account', async ({ page, context }) => {
+test('lock the browser, then unlock one account', async ({ page, context }) => {
   await page.goto('/login');
   await logIn(page, emailOf('owner'));
   await addLearner(page);
   await switchTo(page, emailOf('owner'));
-  await createDeck(page, `E2E Refill ${Date.now()}`);
+  await createDeck(page, `E2E Lock ${Date.now()}`);
   await addBasicNote(page, 'Question', 'Answer');
   await page.getByRole('button', { name: 'Study' }).click();
   await expect(page.locator('#review-stage')).toBeVisible();
+  const decks = await context.newPage();
+  await decks.goto('/decks');
 
-  const other = await context.newPage();
-  await other.goto('/decks');
-  await switchTo(other, emailOf('learner'));
+  const locker = await context.newPage();
+  await locker.goto('/decks');
+  await locker.goto('/settings');
+  await openMenu(locker);
+  await locker.locator('#account-menu').getByRole('button', { name: 'Lock', exact: true }).click();
+  await expect(locker).toHaveURL(/\/lock$/);
+  await expect(locker.getByRole('button', { name: 'E2E Owner' })).toBeVisible();
+  await expect(locker.getByRole('button', { name: 'E2E Learner' })).toBeVisible();
+  await expect(locker.locator('body')).not.toContainText('@example.com');
+  await expect(locker.getByLabel(/^Password for/).filter({ visible: true })).toHaveCount(0);
 
-  const refill = page.waitForResponse(r => r.url().includes('/api/reviews/next'));
-  await page.evaluate(() => document.body.dispatchEvent(new CustomEvent('refill-needed')));
-  expect((await refill).status()).toBe(409);
-  await expect(page.locator('#review-error')).toContainText('different account');
+  // The other open tabs leave by themselves, and nothing brings a page back.
+  await expect(page).toHaveURL(/\/lock$/);
+  await expect(decks).toHaveURL(/\/lock$/);
+  await decks.goto('/decks');
+  await expect(decks).toHaveURL(/\/lock$/);
+  await locker.goBack();
+  await expect(locker).toHaveURL(/\/lock$/);
+
+  await locker.getByRole('button', { name: 'E2E Owner' }).click();
+  const password = locker.getByLabel('Password for E2E Owner');
+  await expect(password).toBeFocused();
+  await password.fill(PASSWORD);
+  await password.press('Enter');
+  await expect(locker).toHaveURL(/\/decks$/);
+
+  // Back past the lock, to the Decks page from before it, shows the page again and doesn't get stuck.
+  await locker.goBack();
+  await expect(locker).toHaveURL(/\/lock$/); // the learner is still locked
+  await locker.goBack();
+  await expect(locker).toHaveURL(/\/decks$/);
+  await expect(locker.getByRole('heading', { level: 1 })).toBeVisible();
+
+  await openMenu(locker);
+  const learner = locker.locator('#account-menu li', { hasText: 'E2E Learner' });
+  await expect(learner).toContainText('(locked)');
+  await expect(learner.getByRole('link', { name: 'Unlock E2E Learner' })).toBeVisible();
+  await expect(learner.getByRole('button', { name: /^Switch to/ })).toHaveCount(0);
 });

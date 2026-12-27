@@ -48,10 +48,7 @@ func TestAccounts_AccessControl(t *testing.T) {
 	stranger, expired := newAccount(t, tx, a, "Stranger"), newAccount(t, tx, a, "Expired")
 	sameBrowser(t, tx, acting, member)
 	sameBrowser(t, tx, acting, expired)
-	if _, err := tx.Exec(context.Background(), `UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE id = `+sessionIDOf,
-		expired.cookie.Value); err != nil {
-		t.Fatalf("expire session: %v", err)
-	}
+	expireAccounts(t, tx, expired)
 
 	for _, tt := range []struct {
 		name, target string
@@ -235,6 +232,16 @@ func TestLogoutAll(t *testing.T) {
 		if actsAs(handler, acc.cookie, acc.name) {
 			t.Errorf("%s is still signed in", acc.name)
 		}
+	}
+}
+
+// Another tab may have replaced the cookie since, so a dead session must not clear it.
+func TestLogoutAll_DeadSessionLeavesCookieAlone(t *testing.T) {
+	handler, _ := newTestHandler(t, beginTx(t), auth.Config{})
+	w := doRequest(handler, "POST", "/logout/all", "", &http.Cookie{Name: auth.CookieName, Value: "not-a-token"}, testOrigin)
+	wantRedirect(t, w, "/login")
+	if c := sessionCookieIn(w); c != nil {
+		t.Errorf("a dead session set the cookie to %v", c)
 	}
 }
 

@@ -412,9 +412,10 @@ users            id, email, password_hash, display_name, timezone,
 
 sessions         id text pk,             -- SHA-256 hex of the session token; the raw token
                                           -- lives only in the cookie, never in the database
-                 user_id, set_id, expires_at, created_at
+                 user_id, set_id, expires_at, created_at, locked_at
                  -- INDEX (user_id)      -- to invalidate all of a user's sessions
                  -- UNIQUE (set_id, user_id); set_id groups the accounts one browser is signed in to (#179)
+                 -- locked_at: NULL = unlocked; set on the whole set, cleared per account (#180)
 
 password_reset_tokens
                  id text pk,             -- SHA-256 hex of the reset token; the raw token

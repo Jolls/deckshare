@@ -39,3 +39,12 @@ test('a cloze note can be added with the button, previewed, saved and edited', a
   await expect(page.getByRole('cell', { name: 'The capital of Italy is {{c1::Rome}}' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'The capital of France is {{c1::Paris}}' })).toHaveCount(0);
 });
+
+// Why pages have no Cache-Control: no-store: it would lose this, and switched_account.html counts on it (#358).
+test('Back keeps what was typed in a form', async ({ page }) => {
+  await page.goto('/decks/new');
+  await page.fill('#name', 'Half typed');
+  await page.goto('/decks');
+  await page.goBack();
+  await expect(page.locator('#name')).toHaveValue('Half typed');
+});

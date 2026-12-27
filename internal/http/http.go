@@ -39,6 +39,7 @@ func NewHandler(pool *pgxpool.Pool, a *auth.Service, blobs *media.Store, trusted
 	registerStaticRoutes(mux)
 	registerAuthRoutes(mux, a, pages, trusted)
 	registerAccountRoutes(mux, a, fragments)
+	registerLockRoutes(mux, a, pages, trusted)
 	registerSettingsRoutes(mux, a, pool, pages, blobs)
 	registerDeckRoutes(mux, pool, pages, time.Now)
 	registerAccessRoutes(mux, pool, pages)
