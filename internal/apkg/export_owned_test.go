@@ -84,10 +84,10 @@ func TestExportOwned_RoundTrips(t *testing.T) {
 	spec := defaultSynthSpec(t)
 	spec.Notes[0].Fields[0] = `<img src="猫.png">`
 	spec.Notes[2].Fields[0] = `{{c1::[sound:a.mp3]}}`
-	// Suspended and flagged, one card with reviews and one without (#356).
+	// Flagged, one card with reviews and one without (#356).
 	for i := range spec.Cards {
 		if id := spec.Cards[i].AnkiID; id == 201 || id == 204 {
-			spec.Cards[i].Queue, spec.Cards[i].Flags = ankiQueueSuspended, 3
+			spec.Cards[i].Flags = 3
 		}
 	}
 	owner := importSpec(t, tx, spec, store, syntheticMedia("猫.png", []byte("cat")), syntheticMedia("a.mp3", []byte("sound")))
@@ -96,37 +96,15 @@ func TestExportOwned_RoundTrips(t *testing.T) {
 	if want := map[string]string{"猫.png": "cat", "a.mp3": "sound"}; !maps.Equal(mediaBytes(got), want) {
 		t.Errorf("media = %v, want %v", mediaBytes(got), want)
 	}
-	// deck, first field, ordinal and history of every card, by note guid
-	contents := func(user pgtype.UUID) []string {
-		rows, err := tx.Query(ctx, `
-			SELECT concat_ws('|', n.guid, d.name, nt.name, n.fields, n.tags, n.checksum, c.ordinal, c.import_due_position,
-			       CASE WHEN ucs.state > 0 THEN ucs.due END, -- a new card's is only the time of the import
-			       ucs.stability, ucs.difficulty, ucs.state, ucs.reps, ucs.lapses,
-			       ucs.suspended, ucs.flag,
-			       (SELECT string_agg(rl.rating || '@' || rl.reviewed_at, ',' ORDER BY rl.reviewed_at)
-			        FROM review_log rl WHERE rl.card_id = c.id AND rl.user_id = $1))
-			FROM cards c JOIN notes n ON n.id = c.note_id JOIN decks d ON d.id = c.deck_id
-			JOIN note_types nt ON nt.id = n.note_type_id
-			LEFT JOIN user_card_state ucs ON ucs.card_id = c.id AND ucs.user_id = $1
-			WHERE n.owner_id = $1 ORDER BY n.guid, c.ordinal`, user)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
 	other := seedUser(t, tx)
 	if _, err := Import(ctx, tx, other, got, time.Now(), testMediaStore(t)); err != nil {
 		t.Fatalf("re-import: %v", err)
 	}
-	want := contents(owner)
-	if len(want) != len(spec.Cards) {
-		t.Fatalf("%d cards, want %d", len(want), len(spec.Cards))
+	want := importedContents(t, tx, owner)
+	if n := countPrefix(want, "card|"); n != len(spec.Cards) {
+		t.Fatalf("%d cards, want %d", n, len(spec.Cards))
 	}
-	if have := contents(other); !slices.Equal(have, want) {
+	if have := importedContents(t, tx, other); !slices.Equal(have, want) {
 		t.Errorf("re-imported:\n%s\nwant:\n%s", strings.Join(have, "\n"), strings.Join(want, "\n"))
 	}
 }

@@ -365,10 +365,10 @@ user_card_state  user_id, card_id,
                  state smallint,           -- FSRS State: 0 new,1 learning,2 review,3 relearning
                  reps int, lapses int, elapsed_days int, scheduled_days int,
                  learning_steps smallint,
-                 last_review timestamptz, suspended bool, buried_until date,
-                 flag smallint
+                 last_review timestamptz,
+                 flag smallint             -- Anki's colour flag, kept for export (#367)
                  -- PRIMARY KEY (user_id, card_id)
-                 -- INDEX (user_id, due) WHERE NOT suspended   <- the queue query
+                 -- INDEX (user_id, due)   <- the queue query
 
 review_log       id uuid,                  -- client-generated UUIDv7; every OTHER column is
                                            -- computed server-side (CLAUDE.md §2.7)

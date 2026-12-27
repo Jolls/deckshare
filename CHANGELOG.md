@@ -8,6 +8,30 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.44] - 2026-12-26
+
+### Added
+- Four real exports from Anki 26.11 as import/export test files: schema 11, schema 18 with and without
+  scheduling, and a `.colpkg` ([#346](https://github.com/Jolls/deckshare/issues/346)).
+- The import page says that cards suspended in Anki become active, and the deck page shows once how many
+  there were ([#223](https://github.com/Jolls/deckshare/issues/223)).
+
+### Changed
+- A card suspended in Anki is imported active, with the same schedule and history
+  ([#223](https://github.com/Jolls/deckshare/issues/223)).
+
+### Fixed
+- Importing a schema 18 package keeps right-to-left and sticky fields, browser-only templates and deck
+  descriptions ([#346](https://github.com/Jolls/deckshare/issues/346)).
+- The deck page shows a description imported from Anki as text, without its HTML tags
+  ([#346](https://github.com/Jolls/deckshare/issues/346)).
+
+### Removed
+- Suspend, bury and private marks: the hidden buttons, `POST /decks/{id}/cards/state`,
+  `POST /decks/{deckId}/notes/{id}/suspend-cards`, the Stats page's Suspended column, and
+  `user_card_state.suspended` and `buried_until`. Cards that were suspended or buried become active
+  ([#223](https://github.com/Jolls/deckshare/issues/223)).
+
 ## [0.3.43] - 2026-12-26
 
 ### Added

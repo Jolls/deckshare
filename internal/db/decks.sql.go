@@ -110,7 +110,7 @@ func (q *Queries) GetDeckForSettingsEdit(ctx context.Context, arg GetDeckForSett
 
 const getDeckForUser = `-- name: GetDeckForUser :one
 SELECT d.id, d.owner_id, d.name, d.description, d.preset, d.created_at, d.modified_at, d.anki_id, da.can_edit_content, da.can_edit_settings, da.can_manage_access, da.can_view_progress,
-       da.can_view_flags, da.can_study,
+       da.can_view_flags,
        (SELECT count(*) FROM notes n WHERE n.deck_id = d.id) AS note_count,
        (SELECT count(*) FROM cards c WHERE c.deck_id = d.id) AS card_count,
        (SELECT count(*) FROM deck_access da2
@@ -140,15 +140,12 @@ type GetDeckForUserRow struct {
 	CanManageAccess      bool
 	CanViewProgress      bool
 	CanViewFlags         bool
-	CanStudy             bool
 	NoteCount            int64
 	CardCount            int64
 	OtherProgressViewers int64
 	OpenFlags            int64
 }
 
-// can_study added for #223's per-note suspend control (deck.html), gated independently of
-// can_edit_content -- a can_study-only viewer (a student on a shared deck) needs it too.
 // The deck page's counts ride along (#220). other_progress_viewers is the disclosure line (#87
 // §0.4): how many users other than the viewer hold can_view_progress, whether or not the viewer
 // does. open_flags feeds the Flags nav badge, which deck.html gates on can_view_flags.
@@ -169,7 +166,6 @@ func (q *Queries) GetDeckForUser(ctx context.Context, arg GetDeckForUserParams) 
 		&i.CanManageAccess,
 		&i.CanViewProgress,
 		&i.CanViewFlags,
-		&i.CanStudy,
 		&i.NoteCount,
 		&i.CardCount,
 		&i.OtherProgressViewers,

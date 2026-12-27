@@ -17,8 +17,8 @@ import (
 )
 
 // Synthetic package builders for the .apkg reader tests, per tests/fixtures/apkg/README.md's
-// "Synthetic fixtures" section: no real fixture exists for schema 18 yet (#61), so these build
-// packages entirely in memory rather than committing binary files or a standalone script.
+// "Synthetic fixtures" section: the adversarial cases no real export holds, built in memory. The real
+// exports are in fixture_test.go.
 //
 // Deliberate simplification from docs/plans/58-apkg-import.md §7: rather than a bidirectional
 // IR<->raw mapper, the spec types here hold Anki's OWN raw column shapes (due/odue/odid/ivl as
@@ -222,10 +222,8 @@ func expectedIR(spec synthSpec, schemaVersion int) *IrCollection {
 			Due:             resolveDue(c.Queue, c.Type, c.Due, c.Odue, c.Odid, spec.Crt),
 			IntervalSeconds: intervalSeconds(c.Ivl),
 			Factor:          c.Factor, Reps: c.Reps, Lapses: c.Lapses,
-			Flag:      int16(c.Flags & ankiFlagMask),
-			Suspended: c.Queue == ankiQueueSuspended,
-			Buried:    c.Queue == ankiQueueSchedBuried || c.Queue == ankiQueueUserBuried,
-			FSRS:      fsrs,
+			Flag: int16(c.Flags & ankiFlagMask),
+			FSRS: fsrs,
 		})
 	}
 
@@ -447,38 +445,35 @@ func buildSchema18Package(t *testing.T, spec synthSpec) []byte {
 				return err
 			}
 			for _, f := range nt.Fields {
-				// IsRTL/Sticky have no confirmed field number (#61) and read.go doesn't decode
-				// them, so defaultSynthSpec never sets them and they're left unencoded here too.
 				fc := encodeProtoString(fieldConfigFontField, f.Font)
 				fc = append(fc, encodeProtoVarint(fieldConfigSizeField, uint64(f.Size))...)
+				if f.IsRTL {
+					fc = append(fc, encodeProtoVarint(fieldConfigRTLField, 1)...)
+				}
+				if f.Sticky {
+					fc = append(fc, encodeProtoVarint(fieldConfigStickyField, 1)...)
+				}
 				if _, err := dbh.Exec("INSERT INTO fields (ntid, ord, name, config) VALUES (?,?,?,?)", nt.AnkiID, f.Ordinal, f.Name, fc); err != nil {
 					return err
 				}
 			}
 			for _, tp := range nt.Templates {
-				// BrowserQfmt/BrowserAfmt likewise unencoded -- see the field comment above.
 				tc := encodeProtoString(tmplConfigQFmtField, tp.Qfmt)
 				tc = append(tc, encodeProtoString(tmplConfigAFmtField, tp.Afmt)...)
+				tc = append(tc, encodeProtoString(tmplConfigBQFmtField, tp.BrowserQfmt)...)
+				tc = append(tc, encodeProtoString(tmplConfigBAFmtField, tp.BrowserAfmt)...)
 				if _, err := dbh.Exec("INSERT INTO templates (ntid, ord, name, config) VALUES (?,?,?,?)", nt.AnkiID, tp.Ordinal, tp.Name, tc); err != nil {
 					return err
 				}
 			}
 		}
 		for _, d := range spec.Decks {
-			// decks.common's description field has no confirmed number (#61); defaultSynthSpec
-			// never sets Desc, so common is left empty rather than encoding a guess.
 			var kind []byte
 			if d.Dyn != 0 {
-				// The filtered variant's real field number is unverified (#61); field 2 here is
-				// a synthetic-only stand-in whose only job is to NOT be deckKindNormalField, so
-				// the decoder's "Normal variant absent means filtered" check has something to
-				// exercise.
-				kind = encodeProtoVarint(2, 1)
+				kind = encodeProtoString(deckKindFilteredField, string(encodeProtoVarint(1, 1)))
 			} else {
-				// Mirrors the real shape confirmed in #61: field 1 wraps a nested message
-				// carrying the deck's config_id. The nested content doesn't matter here, only
-				// that field 1 itself is present.
-				kind = encodeProtoString(deckKindNormalField, string(encodeProtoVarint(1, 1)))
+				normal := append(encodeProtoVarint(1, 1), encodeProtoString(deckNormalDescField, d.Desc)...)
+				kind = encodeProtoString(deckKindNormalField, string(normal))
 			}
 			name := normaliseDeckNameToSchema18(d.Name)
 			if _, err := dbh.Exec("INSERT INTO decks (id, name, common, kind) VALUES (?,?,?,?)", d.AnkiID, name, []byte{}, kind); err != nil {

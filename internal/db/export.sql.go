@@ -443,7 +443,7 @@ func (q *Queries) ListTemplatesForExport(ctx context.Context, arg ListTemplatesF
 }
 
 const listUserCardStateForExport = `-- name: ListUserCardStateForExport :many
-SELECT ucs.user_id, ucs.card_id, ucs.due, ucs.stability, ucs.difficulty, ucs.state, ucs.reps, ucs.lapses, ucs.elapsed_days, ucs.scheduled_days, ucs.learning_steps, ucs.last_review, ucs.suspended, ucs.buried_until, ucs.flag FROM user_card_state ucs
+SELECT ucs.user_id, ucs.card_id, ucs.due, ucs.stability, ucs.difficulty, ucs.state, ucs.reps, ucs.lapses, ucs.elapsed_days, ucs.scheduled_days, ucs.learning_steps, ucs.last_review, ucs.flag FROM user_card_state ucs
 JOIN cards c ON c.id = ucs.card_id
 JOIN deck_access da ON da.deck_id = c.deck_id AND da.user_id = $1 AND da.can_view
 WHERE c.deck_id = ANY($2::uuid[]) AND ucs.user_id = $1
@@ -476,8 +476,6 @@ func (q *Queries) ListUserCardStateForExport(ctx context.Context, arg ListUserCa
 			&i.ScheduledDays,
 			&i.LearningSteps,
 			&i.LastReview,
-			&i.Suspended,
-			&i.BuriedUntil,
 			&i.Flag,
 		); err != nil {
 			return nil, err

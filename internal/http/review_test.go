@@ -414,10 +414,10 @@ func getUserCardStateByCardID(t *testing.T, tx pgx.Tx, cardID string) db.UserCar
 	t.Helper()
 	var row db.UserCardState
 	err := tx.QueryRow(context.Background(), `SELECT user_id, card_id, due, stability, difficulty, state, reps, lapses,
-		elapsed_days, scheduled_days, learning_steps, last_review, suspended, buried_until, flag
+		elapsed_days, scheduled_days, learning_steps, last_review, flag
 		FROM user_card_state WHERE card_id = $1`, cardID,
 	).Scan(&row.UserID, &row.CardID, &row.Due, &row.Stability, &row.Difficulty, &row.State, &row.Reps, &row.Lapses,
-		&row.ElapsedDays, &row.ScheduledDays, &row.LearningSteps, &row.LastReview, &row.Suspended, &row.BuriedUntil, &row.Flag)
+		&row.ElapsedDays, &row.ScheduledDays, &row.LearningSteps, &row.LastReview, &row.Flag)
 	if err != nil {
 		t.Fatalf("lookup user_card_state: %v", err)
 	}

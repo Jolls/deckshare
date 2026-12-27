@@ -277,6 +277,7 @@ func registerDeckRoutes(mux *http.ServeMux, store db.Beginner, pages map[string]
 			"NotesPaged":       !notesCursor.atStart,
 			"DesiredRetention": params.DesiredRetention(),
 			"Queue":            queue,
+			"SuspendedInAnki":  takeSuspendedNote(w, r),
 		})
 	})))
 

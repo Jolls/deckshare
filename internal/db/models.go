@@ -189,8 +189,6 @@ type UserCardState struct {
 	ScheduledDays int32
 	LearningSteps int16
 	LastReview    pgtype.Timestamptz
-	Suspended     bool
-	BuriedUntil   pgtype.Date
 	Flag          int16
 }
 

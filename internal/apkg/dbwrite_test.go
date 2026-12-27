@@ -381,10 +381,13 @@ func TestImport_SeedsStateOnlyWhenCardHasState(t *testing.T) {
 	q := db.New(tx)
 
 	spec := defaultSynthSpec(t)
-	// Card 205 (new, unsuspended, unflagged, no reviews) should get NO row.
-	// Card 204 (also plain new, no reviews) -- set Flags to mark it suspended so it DOES get a row.
+	// Card 205 (new, unflagged, no reviews) should get NO row, suspended in Anki or not (#223).
+	// Card 204 (also new, no reviews) has a flag, so it DOES get a row.
 	for i := range spec.Cards {
-		if spec.Cards[i].AnkiID == 204 {
+		switch spec.Cards[i].AnkiID {
+		case 204:
+			spec.Cards[i].Flags = 3
+		case 205:
 			spec.Cards[i].Queue = ankiQueueSuspended
 		}
 	}
@@ -408,10 +411,10 @@ func TestImport_SeedsStateOnlyWhenCardHasState(t *testing.T) {
 	}
 	state, err := q.GetUserCardState(ctx, db.GetUserCardStateParams{UserID: ownerID, CardID: card204.ID})
 	if err != nil {
-		t.Fatalf("card 204 (suspended) should have a user_card_state row: %v", err)
+		t.Fatalf("card 204 (flagged) should have a user_card_state row: %v", err)
 	}
-	if !state.Suspended {
-		t.Error("card 204 user_card_state.suspended should be true")
+	if state.Flag != 3 {
+		t.Errorf("card 204 flag = %d, want 3", state.Flag)
 	}
 }
 
@@ -455,7 +458,7 @@ func TestImport_NeverWritesFactor(t *testing.T) {
 	spec := defaultSynthSpec(t)
 	for i := range spec.Cards {
 		if spec.Cards[i].AnkiID == 205 {
-			spec.Cards[i].Queue = ankiQueueSuspended
+			spec.Cards[i].Flags = 1     // so that it gets a row
 			spec.Cards[i].Factor = 9999 // a high SM-2 ease that must never leak into difficulty
 		}
 	}
@@ -660,13 +663,7 @@ func TestImport_SeedsDesiredRetentionFromCardData(t *testing.T) {
 	q := db.New(tx)
 
 	spec := defaultSynthSpec(t)
-	// Card 204 (Did 1 / "Default", no revlog rows) -- mark suspended so seedCardStates also
-	// writes it a user_card_state row, and give it FSRS state including desired retention.
-	for i := range spec.Cards {
-		if spec.Cards[i].AnkiID == 204 {
-			spec.Cards[i].Queue = ankiQueueSuspended
-		}
-	}
+	// Card 204 (Did 1 / "Default", no revlog rows) gets its row and the retention from its FSRS state.
 	setCardData(t, &spec, 204, `{"s":30,"d":6,"dr":0.85}`)
 
 	pkg := buildSchema11Package(t, spec)

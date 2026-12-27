@@ -39,9 +39,9 @@ type statsDay struct {
 // statsCardsRow is one line of the Cards table (#228): the overall summary or one deck. Each card
 // is in exactly one count.
 type statsCardsRow struct {
-	Name                                         string
-	DeckID                                       pgtype.UUID
-	New, Learning, Review, Relearning, Suspended int64
+	Name                              string
+	DeckID                            pgtype.UUID
+	New, Learning, Review, Relearning int64
 }
 
 // forecastDay is one study day of the Upcoming reviews chart (#228).
@@ -174,7 +174,6 @@ func registerStatsRoutes(mux *http.ServeMux, store db.Beginner, pages map[string
 			cardsOverall.Learning += c.LearningCount
 			cardsOverall.Review += c.ReviewCount
 			cardsOverall.Relearning += c.RelearningCount
-			cardsOverall.Suspended += c.SuspendedCount
 		}
 		cardRows := make([]statsCardsRow, len(decks))
 		for i, d := range decks {
@@ -182,7 +181,7 @@ func registerStatsRoutes(mux *http.ServeMux, store db.Beginner, pages map[string
 			cardRows[i] = statsCardsRow{
 				Name: d.Name, DeckID: d.ID,
 				New: c.NewCount, Learning: c.LearningCount, Review: c.ReviewCount,
-				Relearning: c.RelearningCount, Suspended: c.SuspendedCount,
+				Relearning: c.RelearningCount,
 			}
 		}
 

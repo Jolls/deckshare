@@ -43,24 +43,15 @@ WITH roster AS (
     -- arithmetic on two counts already in hand.
     SELECT count(*)::bigint AS total FROM cards WHERE deck_id = sqlc.arg(deck_id)
 ), queue AS (
-    -- Only cards this student has actually studied (a state-0 row is a card set aside before its
-    -- first answer, #338) -- bounded by seen-card rows, not by the full roster * deck-card product. LEFT JOIN onto the full roster in the outer SELECT (not here)
+    -- Only cards this student has actually studied (a state-0 row is a card imported with a flag
+    -- and never answered, #338) -- bounded by seen-card rows, not by the full roster * deck-card product. LEFT JOIN onto the full roster in the outer SELECT (not here)
     -- is what keeps a never-studied student in the result with every count at zero rather than
     -- disappearing because they match no user_card_state row.
     SELECT r.user_id,
            count(*)                                         AS seen_count,
-           -- Matches CountQueueForDeck's (reviews.sql) suspended/buried exclusions -- otherwise a
-           -- suspended or buried learning-state card would count here but not on the student's
-           -- own /decks/{id} queue, disagreeing about the same card at the same instant.
-           count(*) FILTER (
-               WHERE ucs.state IN (1, 3)
-                 AND NOT COALESCE(ucs.suspended, false)
-                 AND (ucs.buried_until IS NULL OR ucs.buried_until <= dw.study_day_start::date)
-           )                                                AS learning_count,
+           count(*) FILTER (WHERE ucs.state IN (1, 3))      AS learning_count,
            count(*) FILTER (
                WHERE ucs.state = 2
-                 AND NOT COALESCE(ucs.suspended, false)
-                 AND (ucs.buried_until IS NULL OR ucs.buried_until <= dw.study_day_start::date)
                  AND ucs.due <= sqlc.arg(now)::timestamptz + make_interval(mins => sqlc.arg(look_ahead_minutes)::int)
                  AND (ucs.last_review IS NULL OR ucs.last_review < dw.study_day_start)
            )                                                AS due_count,

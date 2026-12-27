@@ -34,6 +34,7 @@ type ImportResult struct {
 	CardStatesSeeded   int
 	CardStatesReplayed int
 	MediaImported      int
+	SuspendedCards     int // cards new to this user that Anki had suspended; they're active here (#223)
 	Warnings           []string
 	// Decks is every non-filtered deck this import touched, with how many cards it received --
 	// the import UI (#62) uses this to redirect to whichever deck the package's cards actually
@@ -448,6 +449,9 @@ func importCards(ctx context.Context, q *db.Queries, col *IrCollection, noteByAn
 		out.DeckByAnkiID[c.AnkiID] = deckID
 		out.CountByDeck[deckID]++
 		result.CardsUpserted++
+		if c.Queue == ankiQueueSuspended && created.Created {
+			result.SuspendedCards++
+		}
 	}
 	return out, nil
 }
@@ -489,10 +493,10 @@ func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype
 		byCard[r.CardAnkiID] = append(byCard[r.CardAnkiID], r)
 	}
 
-	settings := make(map[int64]IrCard)
+	flags := make(map[int64]int16)
 	for _, c := range irCards {
-		if c.Suspended || c.Flag != 0 {
-			settings[c.AnkiID] = c
+		if c.Flag != 0 {
+			flags[c.AnkiID] = c.Flag
 		}
 	}
 
@@ -548,15 +552,15 @@ func importReviews(ctx context.Context, tx pgx.Tx, q *db.Queries, ownerID pgtype
 		if err != nil {
 			return nil, fmt.Errorf("apkg: resolving fsrs params for card (anki_id %d): %w", cardAnkiID, err)
 		}
-		// Before the replay, which leaves suspended and flag alone (#356): a card new to this user gets
-		// them from the package, and one they already have progress on keeps its own (DO NOTHING). The
-		// replay overwrites everything else in this row.
-		if c, ok := settings[cardAnkiID]; ok {
+		// Before the replay, which leaves flag alone (#356): a card new to this user gets it from the
+		// package, and one they already have progress on keeps its own (DO NOTHING). The replay
+		// overwrites everything else in this row.
+		if flag, ok := flags[cardAnkiID]; ok {
 			if _, err := q.SeedImportedUserCardState(ctx, db.SeedImportedUserCardStateParams{
 				UserID: ownerID, CardID: cardID, Due: pgtype.Timestamptz{Time: now, Valid: true},
-				Suspended: c.Suspended, Flag: c.Flag,
+				Flag: flag,
 			}); err != nil {
-				return nil, fmt.Errorf("apkg: seeding suspension and flag for card (anki_id %d): %w", cardAnkiID, err)
+				return nil, fmt.Errorf("apkg: seeding flag for card (anki_id %d): %w", cardAnkiID, err)
 			}
 		}
 		if _, err := review.ReplayCard(ctx, tx, params, ownerID, cardID); err != nil {
@@ -723,7 +727,7 @@ func seedCardStates(ctx context.Context, q *db.Queries, ownerID pgtype.UUID, car
 		if !ok {
 			continue
 		}
-		hasState := c.FSRS != nil || c.Type != ankiTypeNew || c.Suspended || c.Flag != 0
+		hasState := c.FSRS != nil || c.Type != ankiTypeNew || c.Flag != 0
 		if !hasState {
 			continue
 		}
@@ -762,7 +766,6 @@ func seedCardStates(ctx context.Context, q *db.Queries, ownerID pgtype.UUID, car
 			ScheduledDays: max(0, clampInt32(c.IntervalSeconds/secondsPerDay)),
 			LearningSteps: 0,
 			LastReview:    lastReview,
-			Suspended:     c.Suspended,
 			Flag:          c.Flag,
 		})
 		if err != nil {

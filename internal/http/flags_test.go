@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/Jolls/deckshare/internal/auth"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestFlagRoutes_GoldenPath(t *testing.T) {
@@ -215,6 +217,28 @@ func TestFlagRoutes_AccessControl(t *testing.T) {
 	}
 }
 
+// sharedCard is one card in a deck two accounts can study, seen from the student's session.
+type sharedCard struct {
+	handler            http.Handler
+	deckID, cardID     string
+	ownerID, studentID string
+	student            *http.Cookie
+}
+
+func newSharedCard(t *testing.T, tx pgx.Tx) sharedCard {
+	t.Helper()
+	ctx := context.Background()
+	handler, a := newTestHandler(t, tx, auth.Config{})
+	ownerCookie, ownerEmail := signUpAs(t, a, "Owner")
+	sc := sharedCard{handler: handler, ownerID: userID(t, ctx, tx, ownerEmail)}
+	sc.deckID, sc.cardID = setupOneCard(t, tx, handler, ownerCookie)
+	studentCookie, studentEmail := signUpAs(t, a, "Student")
+	sc.student, sc.studentID = studentCookie, userID(t, ctx, tx, studentEmail)
+	// can_study, deliberately: without it a write would be refused for the wrong reason.
+	grantStudier(t, tx, sc.deckID, sc.studentID)
+	return sc
+}
+
 func TestCardFlag_MatchingUserIsAccepted(t *testing.T) {
 	tx := beginTx(t)
 	sc := newSharedCard(t, tx)
@@ -229,6 +253,8 @@ func TestCardFlag_MatchingUserIsAccepted(t *testing.T) {
 	}
 }
 
+// #179: the reviewer's writes are refused like a grade batch when the tab's account isn't the session's.
+// The caller may study the card, so nothing else refuses the write.
 func TestCardFlag_RejectsSwitchedAwaySession(t *testing.T) {
 	tx := beginTx(t)
 	sc := newSharedCard(t, tx)

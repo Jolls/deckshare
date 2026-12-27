@@ -4,6 +4,7 @@ import (
 	"context"
 	"html/template"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Jolls/deckshare/internal/apkg"
@@ -84,8 +85,37 @@ func registerImportRoutes(mux *http.ServeMux, store db.Beginner, pages map[strin
 			return
 		}
 
-		http.Redirect(w, r, resultingDeckPath(result.Decks), http.StatusSeeOther)
+		path := resultingDeckPath(result.Decks)
+		if result.SuspendedCards > 0 {
+			http.SetCookie(w, suspendedNoteCookie(path, strconv.Itoa(result.SuspendedCards), 300))
+		}
+		http.Redirect(w, r, path, http.StatusSeeOther)
 	})))
+}
+
+const suspendedNoteName = "deckshare_import_suspended"
+
+// suspendedNoteCookie carries how many of an import's cards were suspended in Anki to the deck page it
+// lands on, which says so once (#223). maxAge -1 removes it.
+func suspendedNoteCookie(deckPath, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name: suspendedNoteName, Value: value, Path: deckPath, MaxAge: maxAge,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	}
+}
+
+// takeSuspendedNote is the count left by the import that led to this page, or 0, and removes it.
+func takeSuspendedNote(w http.ResponseWriter, r *http.Request) int {
+	c, err := r.Cookie(suspendedNoteName)
+	if err != nil {
+		return 0
+	}
+	http.SetCookie(w, suspendedNoteCookie(r.URL.Path, "", -1))
+	n, err := strconv.Atoi(c.Value)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // resultingDeckPath picks the deck /import redirects to: whichever deck this import's cards

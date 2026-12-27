@@ -108,8 +108,6 @@ type IrCard struct {
 	Reps               int32
 	Lapses             int32
 	Flag               int16 // cards.flags & 0x7
-	Suspended          bool  // queue == -1
-	Buried             bool  // queue == -2 or -3
 	FSRS               *IrFSRSState // nil when cards.data carries no usable FSRS state
 }
 

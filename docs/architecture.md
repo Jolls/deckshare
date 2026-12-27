@@ -106,9 +106,9 @@ makes CSP ignore `'unsafe-inline'` entirely. See
 
 **Build order step 8 (§11) has landed** ([#58](https://github.com/Jolls/deckshare/issues/58),
 [#59](https://github.com/Jolls/deckshare/issues/59)): `internal/apkg/` is a complete `apkg -> IR ->
-db` reader/writer pair for schema 11, and reader-only for schema 18 -- its core protobuf field
-numbers are now verified against a real export ([#61](https://github.com/Jolls/deckshare/issues/61)),
-but the writer stays schema-11-only by design (every Anki version can read it, so there is no
+db` reader/writer pair for schema 11, and reader-only for schema 18 -- its protobuf field
+numbers are verified against real exports ([#61](https://github.com/Jolls/deckshare/issues/61),
+[#346](https://github.com/Jolls/deckshare/issues/346)), but the writer stays schema-11-only by design (every Anki version can read it, so there is no
 compatibility reason to emit schema 18). `Export`
 (db -> IR) and `Write`/`WriteFile` (IR -> `.apkg`) mirror `Import`/`Read` in reverse, for one deck
 or for every deck the caller owns ([#84](https://github.com/Jolls/deckshare/issues/84)), with or without
@@ -353,7 +353,7 @@ The parts you need without opening it:
 - **The daily streak is derived, not stored** (#336). `internal/review/streak.go` folds the user's
   distinct study days from `review_log`; only the star's points 3–5 are recorded
   (`study_day_goals`), by a check that runs after the grade transaction commits so it can never
-  roll a grade back, and again when a card is buried or suspended. Past days are re-bucketed when
+  roll a grade back. Past days are re-bucketed when
   the user changes timezone or day start hour, which can change the streak; Settings says so.
 - `review_log` is append-only training data. `user_fsrs_params.params` is a JSON array plus
   an explicit `fsrs_version`.
@@ -630,8 +630,8 @@ The parts you need without opening any of them:
 - Two traps that silently produce plausible-looking wrong data: **`cards.due` is
   days-since-`col.crt` for review cards but a position integer for new ones**, and
   **`cards.ivl` is days when positive, seconds when negative**.
-- That doc's contents are unverified against a real Anki build. Treat it as a map, not a
-  contract, and correct it in place as fixtures are inspected.
+- That doc says which of its claims are confirmed against real Anki exports. Correct it in place as
+  more fixtures are inspected.
 
 ---
 
@@ -967,6 +967,7 @@ seemed tidier."
 | Empty cards on cloze-ordinal removal | Kept as "empty cards" until the user runs Tools → Empty Cards | Deleted immediately by the edit that removed the ordinal, cascading that card's `user_card_state` (§54, `internal/db/cards.go`'s `SyncNoteCards`, docs/schema.md's card-regeneration diff rule). No empty-cards concept exists; building one wasn't required by any Phase 1 step |
 | New-card queue order | Deck-config-driven gather/insertion mode (order added, random, and others, per deck) plus deck-tree limits and learn-ahead, all folding into one cross-deck queue | New cards sort by `cards.import_due_position`: the imported `due` position when the import carried one (#82); a card created in DeckShare joins the end of its deck queue (deck max + 1, #240). Ties, and the few cards still NULL (not new when imported), which sort after every real position, fall back to `card_id`. Preserves the order a user actually saw in Anki without requiring `dconf`/deck-config import; full gather-mode configurability, deck-tree limits, and cross-day interleaving stay unbuilt, tracked under #117 |
 | "Study all decks" button | Anki's deck list has no such button; the closest analogue is a filtered deck manually configured to pull from everywhere | `GET /study` (#169): a one-shot mix, each deck's slice fetched via the *same* per-deck batch path as `/decks/{id}/review` (its own FSRS params, priority, order, capped at its own `rev.perDay`), concatenated and shuffled for one page view. Not a persistent filtered/custom-study deck (previous row) and not the cross-deck queue described in the row above — no new deck-level state, no refill/paging across decks (composite cursor deliberately not built), re-mixed fresh on every visit |
+| Suspend, bury and marks | A card can be suspended until further notice, buried until tomorrow, or its note marked | None: every card in a deck comes up in study ([#223](https://github.com/Jolls/deckshare/issues/223)). Traces to the seam: in a class the cards were assigned, and hiding one would also hide it from the instructor's due counts. A problem with a card goes to "Report a problem". A card suspended or buried in Anki imports active, with its schedule and history, and the deck page says once how many were suspended. Anki's colour flag is kept for export but not shown ([#367](https://github.com/Jolls/deckshare/issues/367)) |
 | Study streak | None built in; the Stats graphs report days studied | A per-user daily streak and five-point star on `/decks` and `/stats` (#336). Not forced by multiuser: it is a motivation feature. It only reads `review_log`, no goal depends on which rating was pressed, and it affects neither scheduling nor export |
 | Inactive cloze styling | `cloze-inactive` spans carry no default styling unless note-type CSS adds it | Same class name, so imported CSS keeps working, plus a default dotted underline on the answer side only (§8, #257). A choice, not forced by multiuser: without it a cloze nested inside the active one reads as one block. Note-type CSS overrides it |
 

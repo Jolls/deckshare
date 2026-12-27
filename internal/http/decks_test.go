@@ -1178,8 +1178,7 @@ func TestDeckQueueCounts_ListDeckPageAndTotalAgree(t *testing.T) {
 	}
 }
 
-// A card buried, suspended or flagged before its first answer keeps a state-0 row. Once it is back
-// it is an ordinary new card: counted in New and "Left today", inside the daily limits (#338).
+// A new card imported with a flag has a state-0 row. It is still an ordinary new card: counted in New and "Left today", inside the daily limits (#338).
 func TestDeckQueueCounts_UnansweredCardWithStateRow(t *testing.T) {
 	clock := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct{ name, preset, row string }{
@@ -1190,9 +1189,9 @@ func TestDeckQueueCounts_UnansweredCardWithStateRow(t *testing.T) {
 			f := newDeckFixture(t, clock, 2)
 			f.setPreset(t, tt.preset)
 			cards := lookupCardIDs(t, context.Background(), f.tx, f.deckID)
-			if _, err := f.tx.Exec(context.Background(), `INSERT INTO user_card_state (user_id, card_id, due, buried_until)
-				VALUES ($1, $2, $3, '2026-03-02')`, f.userID, cards[0], clock.Add(-24*time.Hour)); err != nil {
-				t.Fatalf("seed expired bury: %v", err)
+			if _, err := f.tx.Exec(context.Background(), `INSERT INTO user_card_state (user_id, card_id, due, flag)
+				VALUES ($1, $2, $3, 1)`, f.userID, cards[0], clock.Add(-24*time.Hour)); err != nil {
+				t.Fatalf("seed flagged card: %v", err)
 			}
 			list := doRequest(f.handler, "GET", "/decks", "", f.cookie, "").Body.String()
 			if !regexp.MustCompile(tt.row).MatchString(list) {
