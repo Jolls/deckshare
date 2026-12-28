@@ -28,8 +28,8 @@ var starPoints = [5]string{"any card", "new card", "one deck", "all decks", "ext
 var starHints = [5]string{
 	"Answer any card",
 	"Answer a card you've never seen",
-	"Finish a deck: 0 left today",
-	"Finish all your decks: 0 left today",
+	"Finish a deck for the day",
+	"Finish all your decks for the day",
 	"Keep studying a deck past its daily limit",
 }
 
