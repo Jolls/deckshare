@@ -8,6 +8,12 @@ The minor number tracks the build-order milestone
 (single-user core), `0.2.x` Milestone 2 (LAN multiuser), `0.3.x` Milestone 3 (classroom).
 The patch number increments with every PR (CLAUDE.md §14).
 
+## [0.3.46] - 2026-12-27
+
+### Added
+- The star on the Decks page has a tooltip: what each of its five points means, and which are still to
+  earn today ([#336](https://github.com/Jolls/deckshare/issues/336)).
+
 ## [0.3.45] - 2026-12-26
 
 ### Added

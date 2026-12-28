@@ -335,6 +335,43 @@ func TestStreak_WeekendsOffRecalculates(t *testing.T) {
 	row("3", "3", "0")
 }
 
+// The tooltip lists each point once, under the heading for its own state.
+func TestDecksTemplateRenders_StarTooltip(t *testing.T) {
+	pages, err := parseTemplates()
+	if err != nil {
+		t.Fatalf("parseTemplates: %v", err)
+	}
+	const todo, done, all = "Still to earn today", "<strong>Earned</strong>", "All 5 points earned today!"
+	for _, tc := range []struct {
+		points       [5]bool
+		want, absent []string
+	}{
+		{[5]bool{}, []string{todo, "Answer any card", "past its daily limit"}, []string{done, all}},
+		{[5]bool{0: true, 2: true}, []string{todo, "never seen", "all your decks", "past its daily limit", done, "Answer any card", "Finish a deck"}, []string{all}},
+		{[5]bool{true, true, true, true, true}, []string{all, done, "Answer any card", "past its daily limit"}, []string{todo}},
+	} {
+		var buf bytes.Buffer
+		if err := pages["decks"].ExecuteTemplate(&buf, "layout", map[string]any{
+			"User": db.User{}, "Streak": streakView{Stars: []starDay{{Points: tc.points}}},
+		}); err != nil {
+			t.Fatalf("execute decks template: %v", err)
+		}
+		rest := buf.String()
+		for _, absent := range tc.absent {
+			if strings.Contains(rest, absent) {
+				t.Errorf("points %v: page has %q", tc.points, absent)
+			}
+		}
+		for _, want := range tc.want { // in this order
+			_, after, ok := strings.Cut(rest, want)
+			if !ok {
+				t.Fatalf("points %v: %q missing or out of order", tc.points, want)
+			}
+			rest = after
+		}
+	}
+}
+
 func TestStarSVG(t *testing.T) {
 	svg := string(starDay{Date: time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC), Points: [5]bool{0: true, 2: true}}.SVG())
 	wantContains(t, svg, `role="img"`, `aria-label="2026-06-15: 2 of 5 points (any card, one deck)"`,

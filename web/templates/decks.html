@@ -13,7 +13,15 @@
 
 {{with .Streak}}
 <section class="streak">
-    {{.Today.SVG}}
+    <div class="star-tip" tabindex="0" role="img" aria-label="Today's star" aria-describedby="star-tip-text">
+        {{.Today.SVG}}
+        <div id="star-tip-text" class="star-tip-text" role="tooltip">
+            {{with .Today.Hints false}}<strong>Still to earn today</strong>
+            <ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{else}}<strong>All 5 points earned today!</strong>{{end}}
+            {{with .Today.Hints true}}<strong>Earned</strong>
+            <ul class="star-tip-earned">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+        </div>
+    </div>
     <p><strong>{{if .Current}}{{.Current}}-day streak{{else}}No current streak{{end}}</strong><br>
     <small>{{if .Pending}}Answer a card today to {{if .Current}}keep it going{{else}}start one{{end}}.{{else}}Studied today.{{end}} Today's star: {{.Today.Earned}} of 5 points.</small></p>
 </section>
