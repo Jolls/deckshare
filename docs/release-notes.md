@@ -7,7 +7,7 @@ don't get sections of their own. Under it, `### New features`, `### Bug fixes` a
 `### Security` (omit empty ones), each a list of `- Title: what changed` bullets (a bullet may
 continue on indented lines). The section's version must also appear in `CHANGELOG.md`.
 
-## [0.3.45] - 2026-12-26
+## [0.3.46] - 2026-12-27
 
 ### New features
 - Other clozes marked: On the answer side of a cloze card, the words tested by the note's other
@@ -15,6 +15,7 @@ continue on indented lines). The section's version must also appear in `CHANGELO
 - Undo: Pressed the wrong rating? Undo, or the Z key, brings the last card back so you can grade it
   again.
 - Study streak: See how many days in a row you've studied, and fill a five-point star each day.
+  Point at or tap the star to see what each point means and what's left to earn today.
   Every 7 days studied earns a save that covers a missed day, and you can take weekends off in
   Settings.
 - Colour scheme and accent: Light, Dark or Auto, plus eight accent colours, under Appearance in

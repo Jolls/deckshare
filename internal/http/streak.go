@@ -24,6 +24,15 @@ const studyGoalsTimeout = 5 * time.Second
 // starDay.Points' index.
 var starPoints = [5]string{"any card", "new card", "one deck", "all decks", "extra"}
 
+// starHints says how to earn each of starPoints, for the /decks tooltip.
+var starHints = [5]string{
+	"Answer any card",
+	"Answer a card you've never seen",
+	"Finish a deck for the day",
+	"Finish all your decks for the day",
+	"Keep studying a deck past its daily limit",
+}
+
 // starDay is one study day's star.
 type starDay struct {
 	Date   time.Time
@@ -39,6 +48,17 @@ func (d starDay) Earned() int {
 		}
 	}
 	return n
+}
+
+// Hints is the starHints of the day's points that are earned, or of those that are not.
+func (d starDay) Hints(earned bool) []string {
+	var hints []string
+	for i, hint := range starHints {
+		if d.Points[i] == earned {
+			hints = append(hints, hint)
+		}
+	}
+	return hints
 }
 
 // starArms is each point's polygon: centre, inner corner, tip, inner corner. The five tile the star.

@@ -413,6 +413,60 @@ svg.star {
     margin: 0;
 }
 
+/* What the star's points mean, on hover, keyboard focus or tap (which focuses it). */
+.star-tip {
+    position: relative;
+    flex-shrink: 0;
+    line-height: 0;
+    cursor: help;
+}
+
+/* Otherwise each point's own <title> pops up on top of the tooltip. */
+.star-tip svg.star {
+    pointer-events: none;
+}
+
+.star-tip-text {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 2;
+    width: max-content;
+    max-width: min(22rem, calc(100vw - 2rem));
+    padding: 0.75rem 1rem;
+    border-radius: var(--pico-border-radius, 0.25rem);
+    background: var(--pico-tooltip-background-color);
+    color: var(--pico-tooltip-color);
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+
+.star-tip:hover .star-tip-text,
+.star-tip:focus .star-tip-text {
+    display: block;
+}
+
+.star-tip-text strong,
+.star-tip-text ul,
+.star-tip-text li {
+    color: inherit;
+}
+
+.star-tip-text ul {
+    margin: 0;
+    padding-left: 1.5rem;
+}
+
+.star-tip-text li {
+    margin: 0;
+    list-style: "\2606  ";
+}
+
+.star-tip-text .star-tip-earned li {
+    list-style: "\2605  ";
+}
+
 .star-history {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr));
