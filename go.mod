@@ -8,7 +8,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/klauspost/compress v1.20.5
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/open-spaced-repetition/go-fsrs/v4 v4.1.0
+	github.com/open-spaced-repetition/go-fsrs/v4 v4.2.0
 	github.com/pressly/goose/v3 v3.30.2
 	golang.org/x/net v0.65.0
 	golang.org/x/text v0.45.0
